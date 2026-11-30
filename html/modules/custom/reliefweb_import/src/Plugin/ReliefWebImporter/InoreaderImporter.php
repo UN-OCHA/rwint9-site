@@ -29,6 +29,26 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 class InoreaderImporter extends ReliefWebImporterPluginBase {
 
   /**
+   * Regular expressions matching placeholder titles.
+   *
+   * Titles matching these are replaced by the AI extracted title.
+   *
+   * @var string[]
+   */
+  public const PLACEHOLDER_TITLE_PATTERNS = [
+    // Links used as titles.
+    '#https?://#i',
+    // Error pages returned when fetching the document.
+    '/^403 forbidden$/i',
+    '/^404 error: page not found$/i',
+    '/^just a moment/i',
+    '/unknown error$/i',
+    // PDF file names or appeal codes used as titles.
+    '/^\[pdf\]/i',
+    '/\.pdf$/i',
+  ];
+
+  /**
    * Inoreader service.
    *
    * @var \Drupal\reliefweb_import\Service\InoreaderService
@@ -571,13 +591,41 @@ class InoreaderImporter extends ReliefWebImporterPluginBase {
     /** @var \Drupal\Core\Entity\ContentEntityInterface $entity */
     $entity = $context['entity'];
 
-    // Allow overriding the title with the AI extracted one if the title
-    // contains a link. Title may be empty (e.g. classification simulation
-    // clears fillable fields on a clone before inference).
+    // Allow overriding the title with the AI extracted one if the title is a
+    // placeholder (e.g. a link, an error page or a PDF file name). Title may
+    // be empty (e.g. classification simulation clears fillable fields on a
+    // clone before inference).
     $title = $entity->title->value;
-    if (is_string($title) && $title !== '' && preg_match('#https?://#i', $title)) {
+    if (is_string($title) && static::isPlaceholderTitle($title)) {
       $fields['title__value'] = TRUE;
     }
+  }
+
+  /**
+   * Checks if a title is a placeholder rather than a real report title.
+   *
+   * Placeholders come from links used as titles, error pages (e.g. "403
+   * Forbidden") or PDF file names used as titles (e.g. "[pdf] MDRNG042ou1").
+   *
+   * @param string $title
+   *   The title to check.
+   *
+   * @return bool
+   *   TRUE if the title matches a known placeholder pattern.
+   */
+  public static function isPlaceholderTitle(string $title): bool {
+    $title = trim($title);
+    if ($title === '') {
+      return FALSE;
+    }
+
+    foreach (self::PLACEHOLDER_TITLE_PATTERNS as $pattern) {
+      if (preg_match($pattern, $title)) {
+        return TRUE;
+      }
+    }
+
+    return FALSE;
   }
 
   /**
