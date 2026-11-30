@@ -15,6 +15,7 @@ use Drupal\Core\State\StateInterface;
 use Drupal\file\Entity\File;
 use Drupal\reliefweb_api\Services\ReliefWebElasticsearchClient;
 use Drupal\reliefweb_utility\Helpers\FileHelper;
+use GuzzleHttp\Exception\GuzzleException;
 use GuzzleHttp\Exception\RequestException;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Log\LoggerInterface;
@@ -290,6 +291,10 @@ class ReliefWebFileDuplication implements ReliefWebFileDuplicationInterface {
 
       $logger->error('Error creating file fingerprints index: @error', ['@error' => $exception->getMessage()]);
     }
+    catch (GuzzleException $exception) {
+      // Connection errors and other transport failures.
+      $logger->error('Error creating file fingerprints index: @error', ['@error' => $exception->getMessage()]);
+    }
 
     return FALSE;
   }
@@ -323,6 +328,10 @@ class ReliefWebFileDuplication implements ReliefWebFileDuplicationInterface {
         }
       }
 
+      $logger->error('Error deleting file fingerprints index: @error', ['@error' => $exception->getMessage()]);
+    }
+    catch (GuzzleException $exception) {
+      // Connection errors and other transport failures.
       $logger->error('Error deleting file fingerprints index: @error', ['@error' => $exception->getMessage()]);
     }
 
@@ -499,7 +508,7 @@ class ReliefWebFileDuplication implements ReliefWebFileDuplicationInterface {
       $search_body = $search_response->getBody()->getContents();
       $search_data = json_decode($search_body, TRUE);
     }
-    catch (RequestException $exception) {
+    catch (GuzzleException $exception) {
       $logger->error('Error searching for files by hash: ' . $exception->getMessage());
       return [];
     }
@@ -608,7 +617,7 @@ class ReliefWebFileDuplication implements ReliefWebFileDuplicationInterface {
       $search_body = $search_response->getBody()->getContents();
       $search_data = json_decode($search_body, TRUE);
     }
-    catch (RequestException $exception) {
+    catch (GuzzleException $exception) {
       $logger->error('Error searching for similar file fingerprints: @error', [
         '@error' => $this->formatRequestExceptionMessage($exception),
       ]);
@@ -705,13 +714,15 @@ class ReliefWebFileDuplication implements ReliefWebFileDuplicationInterface {
   public function indexFileFingerprint(File $file): bool {
     $logger = $this->getLogger();
 
-    // Generate the document data.
-    $document = $this->generateFileFingerprintDocument($file);
-    if (empty($document)) {
-      return FALSE;
-    }
-
+    // Indexing is best effort: failures (including an unreachable search
+    // backend or an unreadable file) must never prevent saving the file.
     try {
+      // Generate the document data.
+      $document = $this->generateFileFingerprintDocument($file);
+      if (empty($document)) {
+        return FALSE;
+      }
+
       $response = $this->executeFileFingerprintsRequest('PUT', '_doc/' . $file->id(), [
         'json' => $document,
       ]);
@@ -720,10 +731,10 @@ class ReliefWebFileDuplication implements ReliefWebFileDuplicationInterface {
         return TRUE;
       }
     }
-    catch (RequestException $exception) {
+    catch (\Throwable $exception) {
       $logger->error('Error indexing file fingerprint for file @id: @error', [
         '@id' => $file->id(),
-        '@error' => $exception->getMessage(),
+        '@error' => $this->formatRequestExceptionMessage($exception),
       ]);
     }
 
@@ -855,7 +866,7 @@ class ReliefWebFileDuplication implements ReliefWebFileDuplicationInterface {
         ]);
       }
     }
-    catch (RequestException $exception) {
+    catch (GuzzleException $exception) {
       $results['failed'] += count($documents);
       $logger->error('Error in bulk indexing file fingerprints: @error', [
         '@error' => $this->formatRequestExceptionMessage($exception),
@@ -879,7 +890,7 @@ class ReliefWebFileDuplication implements ReliefWebFileDuplicationInterface {
         return TRUE;
       }
     }
-    catch (RequestException $exception) {
+    catch (\Throwable $exception) {
       // Don't log 404 errors as they are expected when the file fingerprint
       // doesn't exist.
       if ($exception->getCode() !== 404) {
@@ -939,7 +950,7 @@ class ReliefWebFileDuplication implements ReliefWebFileDuplicationInterface {
               try {
                 return $this->requestFileFingerprintsIndex($method, $endpoint, $options);
               }
-              catch (RequestException $retry_exception) {
+              catch (GuzzleException $retry_exception) {
                 $logger->error('Error retrying request after index creation: @error', [
                   '@error' => $retry_exception->getMessage(),
                 ]);
@@ -1554,7 +1565,7 @@ class ReliefWebFileDuplication implements ReliefWebFileDuplicationInterface {
       }
       return $existing;
     }
-    catch (RequestException $exception) {
+    catch (GuzzleException $exception) {
       $this->getLogger()->error('Error checking existing fingerprints: @error', [
         '@error' => $this->formatRequestExceptionMessage($exception),
       ]);
