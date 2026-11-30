@@ -738,6 +738,13 @@ class ReliefWebFileDuplication implements ReliefWebFileDuplicationInterface {
   public function indexFileFingerprint(File $file): bool {
     $logger = $this->getLogger();
 
+    // A file can be saved several times during one request (for example when
+    // it is made permanent and then moved). Skip the work when this request
+    // already indexed it successfully.
+    if (FileFingerprintIndexedStore::isIndexed($file)) {
+      return TRUE;
+    }
+
     // Indexing is best effort: failures (including an unreachable search
     // backend or an unreadable file) must never prevent saving the file.
     try {
@@ -752,6 +759,9 @@ class ReliefWebFileDuplication implements ReliefWebFileDuplicationInterface {
       ]);
 
       if ($response && ($response->getStatusCode() === 200 || $response->getStatusCode() === 201)) {
+        // Remember the success so a later save in this request can skip it.
+        // A failure stays unmarked, so the later save retries.
+        FileFingerprintIndexedStore::markIndexed($file);
         return TRUE;
       }
     }

@@ -15,6 +15,7 @@ use Drupal\Core\Session\AccountInterface;
 use Drupal\Core\State\StateInterface;
 use Drupal\file\Entity\File;
 use Drupal\reliefweb_api\Services\ReliefWebElasticsearchClient;
+use Drupal\reliefweb_files\Services\FileFingerprintIndexedStore;
 use Drupal\reliefweb_files\Services\ReliefWebFileDuplication;
 use Drupal\reliefweb_files\Services\ReliefWebFileDuplicationInterface;
 use Drupal\Tests\UnitTestCase;
@@ -31,6 +32,15 @@ use Psr\Http\Message\StreamInterface;
 #[CoversClass(ReliefWebFileDuplication::class)]
 #[Group('reliefweb_files')]
 class ReliefWebFileDuplicationTest extends UnitTestCase {
+
+  /**
+   * {@inheritdoc}
+   */
+  protected function setUp(): void {
+    parent::setUp();
+    // The indexed-file store is static, so clear it between tests.
+    FileFingerprintIndexedStore::reset();
+  }
 
   /**
    * Creating the fingerprints index calls the Elasticsearch client.
@@ -275,6 +285,58 @@ class ReliefWebFileDuplicationTest extends UnitTestCase {
       ->willReturn(['id' => 7, 'uuid' => 'abc', 'minhash' => '', 'hash' => 'xyz']);
 
     $this->assertFalse($duplication->indexFileFingerprint($file));
+  }
+
+  /**
+   * Indexing the same file twice in one request only indexes it once.
+   */
+  public function testIndexFileFingerprintSkipsFileAlreadyIndexedInRequest(): void {
+    $file = $this->createMock(File::class);
+    $file->method('id')->willReturn(7);
+
+    $response = $this->createMock(ResponseInterface::class);
+    $response->method('getStatusCode')->willReturn(201);
+
+    $elasticsearch = $this->createMock(ReliefWebElasticsearchClient::class);
+    $elasticsearch->method('getBaseIndexName')->willReturn('reliefweb');
+    $elasticsearch->expects($this->once())
+      ->method('request')
+      ->willReturn($response);
+
+    $duplication = $this->createPartialDuplicationService($elasticsearch, ['generateFileFingerprintDocument']);
+    $duplication->expects($this->once())
+      ->method('generateFileFingerprintDocument')
+      ->willReturn(['id' => 7, 'uuid' => 'abc', 'minhash' => '', 'hash' => 'xyz']);
+
+    $this->assertTrue($duplication->indexFileFingerprint($file));
+    $this->assertTrue($duplication->indexFileFingerprint($file));
+  }
+
+  /**
+   * A failed indexing is retried on the next save in the same request.
+   */
+  public function testIndexFileFingerprintRetriesAfterFailure(): void {
+    $file = $this->createMock(File::class);
+    $file->method('id')->willReturn(7);
+
+    $response = $this->createMock(ResponseInterface::class);
+    $response->method('getStatusCode')->willReturn(201);
+
+    $elasticsearch = $this->createMock(ReliefWebElasticsearchClient::class);
+    $elasticsearch->method('getBaseIndexName')->willReturn('reliefweb');
+    $elasticsearch->expects($this->exactly(2))
+      ->method('request')
+      ->willReturnOnConsecutiveCalls(
+        $this->throwException($this->createConnectException()),
+        $response,
+      );
+
+    $duplication = $this->createPartialDuplicationService($elasticsearch, ['generateFileFingerprintDocument']);
+    $duplication->method('generateFileFingerprintDocument')
+      ->willReturn(['id' => 7, 'uuid' => 'abc', 'minhash' => '', 'hash' => 'xyz']);
+
+    $this->assertFalse($duplication->indexFileFingerprint($file));
+    $this->assertTrue($duplication->indexFileFingerprint($file));
   }
 
   /**
