@@ -673,6 +673,24 @@ class ReliefWebFileDuplication implements ReliefWebFileDuplicationInterface {
   }
 
   /**
+   * {@inheritdoc}
+   */
+  public function getFingerprintMimetypes(): array {
+    $commands = $this->getConfigFactory()
+      ->get('reliefweb_utility.settings')
+      ->get('text_extraction.commands') ?? [];
+
+    $mimetypes = [];
+    foreach ($commands as $command) {
+      if (!empty($command['mimetype'])) {
+        $mimetypes[] = $command['mimetype'];
+      }
+    }
+
+    return array_values(array_unique($mimetypes));
+  }
+
+  /**
    * Generate document data for file fingerprinting.
    *
    * @param \Drupal\file\Entity\File $file
@@ -686,6 +704,12 @@ class ReliefWebFileDuplication implements ReliefWebFileDuplicationInterface {
 
     // Only process permanent files.
     if (!$file->isPermanent()) {
+      return NULL;
+    }
+
+    // Only fingerprint documents that have a text extraction command, such as
+    // PDFs and Word files. Preview images and other files are skipped.
+    if (!in_array($file->getMimeType(), $this->getFingerprintMimetypes(), TRUE)) {
       return NULL;
     }
 

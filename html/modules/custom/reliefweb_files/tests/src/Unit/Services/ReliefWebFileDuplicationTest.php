@@ -329,6 +329,64 @@ class ReliefWebFileDuplicationTest extends UnitTestCase {
   }
 
   /**
+   * Only MIME types with a text extraction command are fingerprinted.
+   */
+  public function testGetFingerprintMimetypesUsesExtractionCommands(): void {
+    $elasticsearch = $this->createMock(ReliefWebElasticsearchClient::class);
+    $duplication = $this->createDuplicationService(
+      $elasticsearch,
+      $this->createUtilitySettingsConfigFactory([
+        ['mimetype' => 'application/pdf', 'command' => '/usr/bin/mutool'],
+        ['mimetype' => 'application/msword', 'command' => '/usr/bin/pandoc'],
+        ['mimetype' => 'application/pdf', 'command' => '/usr/bin/mutool'],
+      ]),
+    );
+
+    $this->assertSame(
+      ['application/pdf', 'application/msword'],
+      $duplication->getFingerprintMimetypes(),
+    );
+  }
+
+  /**
+   * Files without a text extraction command, such as previews, are not indexed.
+   */
+  public function testGenerateFileFingerprintDocumentSkipsPreviewImages(): void {
+    $file = $this->createMock(File::class);
+    $file->method('id')->willReturn(7);
+    $file->method('isPermanent')->willReturn(TRUE);
+    $file->method('getMimeType')->willReturn('image/png');
+
+    $elasticsearch = $this->createMock(ReliefWebElasticsearchClient::class);
+    $elasticsearch->expects($this->never())->method('request');
+
+    $duplication = $this->createDuplicationService(
+      $elasticsearch,
+      $this->createUtilitySettingsConfigFactory([
+        ['mimetype' => 'application/pdf', 'command' => '/usr/bin/mutool'],
+      ]),
+    );
+
+    $this->assertNull($duplication->generateFileFingerprintDocument($file));
+  }
+
+  /**
+   * Config factory for text extraction settings (reliefweb_utility.settings).
+   *
+   * @param array $commands
+   *   Text extraction command configuration.
+   */
+  protected function createUtilitySettingsConfigFactory(array $commands): ConfigFactoryInterface {
+    $config = $this->createMock(ImmutableConfig::class);
+    $config->method('get')->willReturnMap([
+      ['text_extraction.commands', $commands],
+    ]);
+    $config_factory = $this->createMock(ConfigFactoryInterface::class);
+    $config_factory->method('get')->with('reliefweb_utility.settings')->willReturn($config);
+    return $config_factory;
+  }
+
+  /**
    * Create a connection exception like the one thrown on DNS failures.
    */
   protected function createConnectException(): ConnectException {
