@@ -22,6 +22,7 @@ abstract class UserPostsDeadlineService extends UserPostsServiceBase {
       'refused' => $this->t('Refused'),
       'duplicate' => $this->t('Duplicate'),
       'expired' => $this->t('Expired'),
+      'withdrawn' => $this->t('Withdrawn'),
     ];
   }
 

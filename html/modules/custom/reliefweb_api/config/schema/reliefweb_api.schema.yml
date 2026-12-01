@@ -7,22 +7,31 @@ reliefweb_api.settings:
       label: 'ReliefWeb API URL'
     api_url_external:
       type: string
-      label: 'ReliefWeb API URL external, for autocomplete calls from the frontend (JS).'
+      label: 'ReliefWeb API URL external, for client-facing non-suggest API URLs (e.g. Search Converter).'
     post_api_schema_url:
       type: string
       label: 'Base URL of the POST API schemas.'
     appname:
       type: string
       label: 'App name parameter to indentify the API requests.'
+    request_id_prefix:
+      type: string
+      label: 'Prefix prepended to request-id URL query parameters for API log attribution.'
     cache_enabled:
       type: boolean
       label: 'Cache the query results.'
     cache_lifetime:
       type: integer
       label: 'Cache duration (in seconds) for the query results.'
+    failure_cache_lifetime:
+      type: integer
+      label: 'How long to cache a failed API query before retrying (0 disables).'
     cache_namespace:
       type: string
       label: 'Namespace for the API caching.'
+    timeout:
+      type: integer
+      label: 'Request timeout in seconds for ReliefWeb API HTTP calls.'
     verify_ssl:
       type: boolean
       label: 'Verify the SSL certificate of the API query performing requests.'

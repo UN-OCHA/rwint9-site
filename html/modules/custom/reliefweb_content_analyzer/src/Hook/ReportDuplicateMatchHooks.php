@@ -11,6 +11,7 @@ use Drupal\Core\Config\ImmutableConfig;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\RevisionLogInterface;
+use Drupal\reliefweb_revisions\EntityRevisionedInterface;
 use Drupal\Core\Hook\Attribute\Hook;
 use Drupal\Core\Hook\Order\OrderAfter;
 use Drupal\Core\Hook\Order\OrderBefore;
@@ -20,6 +21,9 @@ use Drupal\Core\Session\AccountInterface;
 use Drupal\Core\StringTranslation\StringTranslationTrait;
 use Drupal\Core\Url;
 use Drupal\ocha_content_classification\Entity\ClassificationWorkflowInterface;
+use Drupal\ocha_content_classification\Enum\ClassificationMessage;
+use Drupal\ocha_content_classification\Enum\ClassificationStatus;
+use Drupal\ocha_content_classification\Service\ContentEntityClassifierInterface;
 use Drupal\reliefweb_api\Indexing\ReliefWebApiIndexingSkipStore;
 use Drupal\reliefweb_content_analyzer\ReportDuplicateMatch\Dto\DuplicateMatch;
 use Drupal\reliefweb_content_analyzer\ReportDuplicateMatch\Dto\DuplicateMatchSettings;
@@ -51,6 +55,10 @@ use Symfony\Component\DependencyInjection\Attribute\Autowire;
  * The result is:
  * - Rev 1: original submission snapshot (draft; revertable).
  * - Rev 2: original fields and final duplicate moderation status.
+ *
+ * After rev 2, a terminal OCHA classification progress record is written so
+ * later editorial saves do not re-queue classification just because the skip
+ * left no progress row.
  */
 final class ReportDuplicateMatchHooks {
 
@@ -79,6 +87,8 @@ final class ReportDuplicateMatchHooks {
    *   Messenger service.
    * @param \Drupal\Core\Logger\LoggerChannelFactoryInterface $loggerFactory
    *   The logger factory.
+   * @param \Drupal\ocha_content_classification\Service\ContentEntityClassifierInterface $contentEntityClassifier
+   *   The OCHA content entity classifier.
    */
   public function __construct(
     ConfigFactoryInterface $config_factory,
@@ -87,6 +97,8 @@ final class ReportDuplicateMatchHooks {
     protected readonly AccountInterface $currentUser,
     protected readonly MessengerInterface $messenger,
     protected readonly LoggerChannelFactoryInterface $loggerFactory,
+    #[Autowire(service: 'ocha_content_classification.content_entity_classifier')]
+    protected readonly ContentEntityClassifierInterface $contentEntityClassifier,
   ) {
     $this->config = $config_factory->get('reliefweb_content_analyzer.settings');
   }
@@ -178,8 +190,8 @@ final class ReportDuplicateMatchHooks {
 
     $context->beginApplying();
 
-    if ($entity instanceof RevisionLogInterface) {
-      $entity->setRevisionLogMessage($context->originalRevisionLog);
+    if ($entity instanceof EntityRevisionedInterface) {
+      $entity->updateRevisionLogMessage($context->originalRevisionLog, 'replace', FALSE);
     }
 
     $this->appendToRevisionLog($entity, $this->buildRevisionLogMessage($context->result));
@@ -202,6 +214,9 @@ final class ReportDuplicateMatchHooks {
     if ($context->isFormCreate && $context->result->hasMatches()) {
       $this->messenger->addWarning($this->buildMessengerMessage($context->result));
     }
+
+    // Persist a terminal OCHA progress record so later saves do not re-queue.
+    $this->markOchaClassificationSkippedAsCompleted($entity);
 
     DuplicateMatchApplyContext::detach($entity);
   }
@@ -426,7 +441,7 @@ final class ReportDuplicateMatchHooks {
     DuplicateMatchResult $result,
     ?string $pre_draft_status,
   ): void {
-    if (!($entity instanceof RevisionLogInterface)) {
+    if (!($entity instanceof EntityRevisionedInterface)) {
       return;
     }
 
@@ -468,13 +483,11 @@ final class ReportDuplicateMatchHooks {
    *   The message to append.
    */
   protected function appendToRevisionLog(EntityInterface $entity, string $message): void {
-    if (!($entity instanceof RevisionLogInterface) || $message === '') {
+    if (!($entity instanceof EntityRevisionedInterface) || $message === '') {
       return;
     }
 
-    $existing = trim((string) ($entity->getRevisionLogMessage() ?? ''));
-    $combined = $existing === '' ? $message : $existing . ' ' . $message;
-    $entity->setRevisionLogMessage($combined);
+    $entity->updateRevisionLogMessage($message, 'append');
   }
 
   /**
@@ -484,17 +497,40 @@ final class ReportDuplicateMatchHooks {
    *   The report entity being saved.
    */
   protected function appendClassificationSkippedRevisionLog(EntityInterface $entity): void {
-    if (!($entity instanceof RevisionLogInterface)) {
+    if (!($entity instanceof EntityRevisionedInterface)) {
       return;
     }
 
-    $message = 'Automated classification skipped.';
-    $existing = trim((string) ($entity->getRevisionLogMessage() ?? ''));
-    if ($existing !== '' && str_contains($existing, $message)) {
+    $entity->updateRevisionLogMessage('Automated classification skipped.', 'append');
+  }
+
+  /**
+   * Record classification as completed after duplicate matching skipped it.
+   *
+   * Duplicate skip only throws ClassificationSkippedException and does not
+   * write ocha_content_classification_progress. Without a terminal row, a
+   * later editorial save can re-queue classification. A Completed progress
+   * row prevents that while still allowing attachment-change requeue.
+   *
+   * @param \Drupal\Core\Entity\EntityInterface $entity
+   *   The saved report (rev 2).
+   */
+  protected function markOchaClassificationSkippedAsCompleted(EntityInterface $entity): void {
+    if (!$entity instanceof ContentEntityInterface || $entity->id() === NULL) {
       return;
     }
 
-    $this->appendToRevisionLog($entity, $message);
+    $workflow = $this->contentEntityClassifier->getWorkflowForEntity($entity);
+    if ($workflow === NULL) {
+      return;
+    }
+
+    $workflow->updateClassificationProgress(
+      $entity,
+      ClassificationMessage::FieldsAlreadySpecified,
+      ClassificationStatus::Completed,
+      TRUE,
+    );
   }
 
   /**
@@ -504,22 +540,22 @@ final class ReportDuplicateMatchHooks {
    *   Detection result.
    *
    * @return string
-   *   Plain-text revision log message.
+   *   Revision log message with markdown links to matched reports.
    */
   protected function buildRevisionLogMessage(DuplicateMatchResult $result): string {
     $parts = [];
     foreach ($result->matches as $match) {
       assert($match instanceof DuplicateMatch);
       $parts[] = sprintf(
-        '%s (nid %d, %s %s)',
-        $match->title,
+        '[#%d](/node/%d) (%s %s)',
+        $match->nid,
         $match->nid,
         $match->method,
         $match->similarityPercentage(),
       );
     }
 
-    return 'Near-duplicate of: ' . implode('; ', $parts);
+    return 'Near-duplicate of: ' . implode(', ', $parts) . '.';
   }
 
   /**

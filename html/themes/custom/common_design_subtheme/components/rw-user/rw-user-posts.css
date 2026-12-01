@@ -178,7 +178,7 @@
 /* Status is column 2 on My posts; do not use the global "main column" width. */
 .rw-moderation-list--user-posts .rw-moderation-table tr td:nth-child(2) {
   width: auto;
-  word-break: unset;
+  overflow-wrap: unset;
 }
 .rw-moderation-list--user-posts .rw-moderation-table__cell--id {
   font-size: 15px;

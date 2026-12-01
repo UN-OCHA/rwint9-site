@@ -1,5 +1,5 @@
 {
-    "_hash": "39b76cf344bdfc8bded36c818fb0358accf8e0c1cbdfd17a573f2b12a9424825",
+    "_hash": "7cf6331462aca688edd79907f678aecb1dc6c326daa50d1edc5bd6dfba3a0d53",
     "patches": {
         "drupal/amazon_ses": [
             {
@@ -80,7 +80,7 @@
                 "package": "drupal/imageapi_optimize_webp",
                 "description": "Support imagemagick toolkit",
                 "url": "PATCHES/imageapi_optimize_webp-imagemagick-toolkit.patch",
-                "sha256": "a0275281c110ebc7c9909d3a68757ec67a0216e8127110e5712dffde773bb180",
+                "sha256": "a41d1efd457ba0414c39a64c2421890dbc99b7a4484c5dea3112fd64251f1b44",
                 "depth": 1,
                 "extra": {
                     "provenance": "patches-file:composer.patches.json"
@@ -111,44 +111,12 @@
                 }
             }
         ],
-        "drupal/pathauto": [
-            {
-                "package": "drupal/pathauto",
-                "description": "PHP 8.5 null array offset compatibility",
-                "url": "PATCHES/pathauto--php85-null-array-offset.patch",
-                "sha256": "1b886fe901ca93ad94b43860728e8258daf57c4d01ebcb48135ab526f60cdff8",
-                "depth": 1,
-                "extra": {
-                    "provenance": "patches-file:composer.patches.json"
-                }
-            }
-        ],
         "drupal/openid_connect": [
             {
                 "package": "drupal/openid_connect",
                 "description": "Handle case if user is in blocked state after SSO Authorization",
                 "url": "PATCHES/openid_connect-3390668-6.patch",
                 "sha256": "3dfdaf6593f62c629db9d4a8701ebb7bf8a6ae9f479c4d5d89e1799d37a5a422",
-                "depth": 1,
-                "extra": {
-                    "provenance": "patches-file:composer.patches.json"
-                }
-            },
-            {
-                "package": "drupal/openid_connect",
-                "description": "Incorrect context in hook_redirect_logout_alter",
-                "url": "PATCHES/openid_connect-3577436-mr191.patch",
-                "sha256": "3ab9ffcd23bcaf4f12c1e657a15f349e703ef56694c25bfd13a7b28be4cad42d",
-                "depth": 1,
-                "extra": {
-                    "provenance": "patches-file:composer.patches.json"
-                }
-            },
-            {
-                "package": "drupal/openid_connect",
-                "description": "Remove form ID in user logout confirmation to prevent drupalLogout failing in tests",
-                "url": "PATCHES/openid_connect-3577169-mr189.patch",
-                "sha256": "7878507a6bbd281dcfc1187c0989098ec65955fa47c3c69001a7feafaf86342c",
                 "depth": 1,
                 "extra": {
                     "provenance": "patches-file:composer.patches.json"

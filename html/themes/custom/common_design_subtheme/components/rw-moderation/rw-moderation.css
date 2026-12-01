@@ -98,18 +98,18 @@
 .rw-moderation-list > h3 {
   position: absolute;
   overflow: hidden;
+  clip-path: inset(100%);
   width: 1px;
   height: 1px;
   margin: -1px;
   padding: 0;
   white-space: nowrap;
   border: none;
-  clip-path: inset(100%);
 }
 .rw-moderation-content__total-list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(80px, 1fr));
-  gap: 24px;
+  gap: 12px;
   margin: 0 0 24px 0;
   padding: 0;
   text-align: center;
@@ -150,7 +150,7 @@
 }
 .rw-moderation-list .rw-moderation-table tr td:nth-child(2) {
   width: 100%;
-  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
 }
 .rw-moderation-list .rw-moderation-table tr td:nth-child(2) div + div {
   margin-top: 4px;

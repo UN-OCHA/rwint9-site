@@ -24,8 +24,8 @@ use Drupal\Core\StringTranslation\StringTranslationTrait;
 use Drupal\Core\StringTranslation\TranslationInterface;
 use Drupal\Core\Url;
 use Drupal\reliefweb_moderation\Services\UserPostingRightsManagerInterface;
-use Drupal\reliefweb_utility\Helpers\EntityHelper;
 use Drupal\reliefweb_utility\Helpers\LocalizationHelper;
+use Drupal\reliefweb_utility\Helpers\RevisionLogHelper;
 use Drupal\reliefweb_utility\Helpers\UserHelper;
 use Drupal\reliefweb_utility\Traits\EntityDatabaseInfoTrait;
 use Drupal\user\EntityOwnerInterface;
@@ -234,7 +234,42 @@ abstract class ModerationServiceBase implements ModerationServiceInterface {
   /**
    * {@inheritdoc}
    */
+  public function getTerminalStatuses(): array {
+    return [];
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function getRetiredStatuses(): array {
+    return [];
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function isRetiredStatus($status): bool {
+    return in_array($status, $this->getRetiredStatuses(), TRUE);
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public static function getTerminalStatusPermission(string $status): string {
+    return 'edit ' . $status . ' content';
+  }
+
+  /**
+   * {@inheritdoc}
+   */
   public function isEditableStatus($status, ?AccountInterface $account = NULL) {
+    $account = $account ?: $this->currentUser;
+    if (in_array($status, $this->getTerminalStatuses(), TRUE)) {
+      return $account->hasPermission(static::getTerminalStatusPermission($status));
+    }
+    if (!$this->hasStatus($status)) {
+      return FALSE;
+    }
     return TRUE;
   }
 
@@ -248,8 +283,15 @@ abstract class ModerationServiceBase implements ModerationServiceInterface {
   /**
    * {@inheritdoc}
    */
+  public function getPublishedStatuses(): array {
+    return ['published'];
+  }
+
+  /**
+   * {@inheritdoc}
+   */
   public function isPublishedStatus($status) {
-    return $status === 'published';
+    return in_array($status, $this->getPublishedStatuses(), TRUE);
   }
 
   /**
@@ -848,6 +890,27 @@ abstract class ModerationServiceBase implements ModerationServiceInterface {
     catch (ServiceNotFoundException $exception) {
       return NULL;
     }
+  }
+
+  /**
+   * Get all registered moderation services.
+   *
+   * @return list<\Drupal\reliefweb_moderation\ModerationServiceInterface>
+   *   Moderation services.
+   */
+  public static function getAllModerationServices(): array {
+    $container = \Drupal::getContainer();
+    $services = [];
+    foreach ($container->getServiceIds() as $id) {
+      if (!preg_match('/^reliefweb_moderation\.[a-z0-9_]+\.moderation$/', $id)) {
+        continue;
+      }
+      $service = $container->get($id);
+      if ($service instanceof ModerationServiceInterface) {
+        $services[] = $service;
+      }
+    }
+    return $services;
   }
 
   /**
@@ -2815,7 +2878,7 @@ abstract class ModerationServiceBase implements ModerationServiceInterface {
       return [];
     }
 
-    $revision_message = EntityHelper::formatRevisionLogMessage($revision_message);
+    $revision_message = RevisionLogHelper::formatMessage($revision_message);
 
     $revision_user = $entity->getRevisionUser();
     if (!$revision_user->isAnonymous()) {

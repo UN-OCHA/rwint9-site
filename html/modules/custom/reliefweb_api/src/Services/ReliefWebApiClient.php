@@ -6,6 +6,7 @@ namespace Drupal\reliefweb_api\Services;
 
 use Drupal\Component\Datetime\TimeInterface;
 use Drupal\Core\Cache\CacheBackendInterface;
+use Drupal\Core\Cache\CacheableMetadata;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Config\ImmutableConfig;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
@@ -18,7 +19,7 @@ use Symfony\Component\HttpFoundation\RequestStack;
 /**
  * ReliefWeb API client service class.
  */
-class ReliefWebApiClient {
+class ReliefWebApiClient implements ReliefWebApiClientInterface {
 
   /**
    * The base API URL.
@@ -64,11 +65,25 @@ class ReliefWebApiClient {
   protected int $cacheLifetime;
 
   /**
+   * How long to remember failed queries before retrying.
+   *
+   * @var int
+   */
+  protected int $failureCacheLifetime;
+
+  /**
    * The cache namespace for the cache Ids and tags.
    *
    * @var string
    */
   protected string $cacheNamespace;
+
+  /**
+   * Request timeout in seconds from config.
+   *
+   * @var int
+   */
+  protected int $requestTimeout;
 
   /**
    * Map API resources to cache tags.
@@ -80,6 +95,10 @@ class ReliefWebApiClient {
     'reports' => ['node_list:report'],
     'jobs' => ['node_list:job'],
     'training' => ['node_list:training'],
+    'topics' => ['node_list:topic'],
+    'countries' => ['taxonomy_term_list:country'],
+    'disasters' => ['taxonomy_term_list:disaster'],
+    'sources' => ['taxonomy_term_list:source'],
   ];
 
   /**
@@ -109,40 +128,19 @@ class ReliefWebApiClient {
   }
 
   /**
-   * Perform a request against the ReliefWeb API.
-   *
-   * Note: the order of the parameters is to preserve the compatibility with the
-   * code calling the previous version of this method.
-   *
-   * @param string $resource
-   *   API resource endpoint (ex: reports).
-   * @param ?array $payload
-   *   API request payload (with fields, filters, sort etc.)
-   * @param bool $decode
-   *   Whether to decode (json) the output or not.
-   * @param int $timeout
-   *   Request timeout.
-   * @param bool $cache_enabled
-   *   Whether to cache the queries or not.
-   * @param string $method
-   *   The method (GET, POST, PUT or PATCH) to use for the request.
-   * @param array $headers
-   *   Extra request headers.
-   * @param bool $refresh
-   *   If TRUE, skip the cached data and call the API to refresh it.
-   *
-   * @return array|string|null
-   *   The data from the API response or NULL in case of error.
+   * {@inheritdoc}
    */
   public function request(
     string $resource,
     ?array $payload = NULL,
     bool $decode = TRUE,
-    int $timeout = 5,
+    ?int $timeout = NULL,
     bool $cache_enabled = TRUE,
     string $method = 'POST',
     array $headers = [],
     bool $refresh = FALSE,
+    ?CacheableMetadata $cacheability = NULL,
+    ?string $request_id = NULL,
   ): array|string|null {
     $queries = [
       $resource => [
@@ -151,47 +149,30 @@ class ReliefWebApiClient {
         'payload' => $payload,
         'headers' => $headers,
         'refresh' => $refresh,
+        'request_id' => $request_id,
       ],
     ];
 
-    $results = $this->requestMultiple($queries, $decode, $timeout, $cache_enabled);
+    $results = $this->requestMultiple($queries, $decode, $timeout, $cache_enabled, $cacheability);
     return $results[$resource] ?? NULL;
   }
 
   /**
-   * Perform parallel queries to the API.
-   *
-   * @param array $queries
-   *   List of queries to perform in parallel. Each item is an associative
-   *   array with the following properties:
-   *   - method: request method
-   *   - resource: API resource
-   *   - payload: optional API payload
-   *   - headers: optional headers
-   *   - refresh: optional flag to refresh the cached data.
-   * @param bool $decode
-   *   Whether to decode (json) the output or not.
-   * @param int $timeout
-   *   Request timeout.
-   * @param bool $cache_enabled
-   *   Whether to cache the queries or not.
-   *
-   * @return array
-   *   Return array where each item contains the response to the corresponding
-   *   query to the API.
-   *
-   * @see https://docs.guzzlephp.org/en/stable/quickstart.html#concurrent-requests
+   * {@inheritdoc}
    */
   public function requestMultiple(
     array $queries,
     bool $decode = TRUE,
-    int $timeout = 5,
+    ?int $timeout = NULL,
     bool $cache_enabled = TRUE,
+    ?CacheableMetadata $cacheability = NULL,
   ): array {
     $results = [];
     $api_url = $this->getApiUrl();
     $appname = $this->getAppName();
+    $timeout ??= $this->getTimeout();
     $cache_enabled = $cache_enabled && $this->isCacheEnabled();
+    $failure_lifetime = $this->getFailureCacheLifetime();
     $verify_ssl = $this->verifySsl();
 
     // Initialize the result array and retrieve the data for the cached queries.
@@ -210,6 +191,8 @@ class ReliefWebApiClient {
       $queries[$index]['payload'] = $payload;
 
       // Attempt to get the data from the cache.
+      // FALSE marks a known failure (negative cache); strings are success
+      // bodies.
       $results[$index] = NULL;
       if ($cache_enabled) {
         // Retrieve the cache id for the query.
@@ -217,8 +200,21 @@ class ReliefWebApiClient {
         $cache_ids[$index] = $cache_id;
         // Attempt to retrieve the cached data for the query.
         $cache = $this->cacheBackend->get($cache_id);
-        if (!$refresh && isset($cache->data)) {
-          $results[$index] = $cache->data;
+        if (!$refresh && $cache !== FALSE) {
+          if (is_string($cache->data)) {
+            if ($decode) {
+              // Leave NULL on invalid/corrupt entries so the query is
+              // refetched.
+              $results[$index] = $this->decodeApiJsonObject($cache->data);
+            }
+            else {
+              $results[$index] = $cache->data;
+            }
+          }
+          elseif ($cache->data === FALSE) {
+            // Known failure: skip HTTP until the negative-cache entry expires.
+            $results[$index] = FALSE;
+          }
         }
       }
     }
@@ -226,11 +222,13 @@ class ReliefWebApiClient {
     // Prepare the requests.
     $promises = [];
     foreach ($queries as $index => $query) {
-      // Skip queries with cached data.
+      // Skip queries with cached data (success string/array or failure FALSE).
       if (isset($results[$index])) {
         continue;
       }
 
+      $cache_id = $cache_ids[$index] ?? NULL;
+      $resource = $query['resource'] ?? '';
       $method = $query['method'] ?? 'POST';
       $payload = $query['payload'] ?? [];
 
@@ -254,9 +252,11 @@ class ReliefWebApiClient {
 
           // Skip the request if something is wrong with the payload.
           if ($payload === FALSE) {
-            $results[$index] = NULL;
-            $this->getLogger()->error('Could not encode payload when requesting @url: @payload', [
-              '@url' => $api_url . '/' . $query['resource'],
+            $results[$index] = FALSE;
+            $this->cacheFailure($cache_id, $resource, $failure_lifetime);
+            $this->getLogger()->error('[@request_id] Could not encode payload when requesting @url: @payload', [
+              '@request_id' => $this->getQueryRequestId($query),
+              '@url' => $api_url . '/' . $resource,
               '@payload' => strtr(print_r($query['payload'], TRUE), "\n", " "),
             ]);
             continue;
@@ -264,7 +264,14 @@ class ReliefWebApiClient {
         }
       }
 
-      $url = $api_url . '/' . $query['resource'] . '?' . http_build_query($parameters);
+      // Add request-id after GET payload merge so callers' payloads cannot
+      // overwrite it, and it is never part of the POST body / cache key.
+      $request_id = $this->getQueryRequestId($query);
+      if ($request_id !== '-') {
+        $parameters['request-id'] = $request_id;
+      }
+
+      $url = $api_url . '/' . $resource . '?' . http_build_query($parameters);
       $headers = $query['headers'] ?? [];
 
       try {
@@ -280,18 +287,26 @@ class ReliefWebApiClient {
         $promises[$index] = $this->httpClient->requestAsync($method, $url, $options);
       }
       catch (\Exception $exception) {
-        $this->getLogger()->error('Exception while querying @url: @exception', [
-          '@url' => $api_url . '/' . $query['resource'],
+        $results[$index] = FALSE;
+        $this->cacheFailure($cache_id, $resource, $failure_lifetime);
+        $this->getLogger()->error('[@request_id] Exception while querying @url: @exception', [
+          '@request_id' => $request_id,
+          '@url' => $api_url . '/' . $resource,
           '@exception' => $exception->getMessage(),
         ]);
       }
     }
 
     // Execute the requests in parallel and retrieve and cache the response's
-    // data.
+    // data. Cache the undecoded JSON body so decode TRUE/FALSE share one entry;
+    // only store bodies that json_decode successfully. Failures may be stored
+    // briefly as FALSE (negative cache).
     $promise_results = Utils::settle($promises)->wait();
     foreach ($promise_results as $index => $result) {
-      $data = NULL;
+      $raw = NULL;
+      $cache_id = $cache_ids[$index] ?? NULL;
+      $resource = $queries[$index]['resource'] ?? '';
+      $request_id = $this->getQueryRequestId($queries[$index]);
 
       // Parse the response in case of success.
       if ($result['state'] === 'fulfilled') {
@@ -299,81 +314,124 @@ class ReliefWebApiClient {
 
         // Retrieve the raw response's data.
         if ($response->getStatusCode() === 200) {
-          $data = (string) $response->getBody();
+          $raw = (string) $response->getBody();
         }
         else {
-          $this->getLogger()->notice('Unable to retrieve API data (code: @code) when requesting @url with payload @payload', [
+          $this->getLogger()->notice('[@request_id] Unable to retrieve API data (code: @code) when requesting @url with payload @payload', [
+            '@request_id' => $request_id,
             '@code' => $response->getStatusCode(),
-            '@url' => $api_url . '/' . $queries[$index]['resource'],
+            '@url' => $api_url . '/' . $resource,
             '@payload' => strtr(print_r($queries[$index]['payload'], TRUE), "\n", " "),
           ]);
-          $data = '';
         }
       }
       // Otherwise log the error.
       else {
-        $this->getLogger()->notice('Unable to retrieve API data (code: @code) when requesting @url with payload @payload: @reason', [
+        $this->getLogger()->notice('[@request_id] Unable to retrieve API data (@code: @reason) when requesting @url with payload @payload', [
+          '@request_id' => $request_id,
           '@code' => $result['reason']->getCode(),
-          '@url' => $api_url . '/' . $queries[$index]['resource'],
-          '@payload' => strtr(print_r($queries[$index]['payload'], TRUE), "\n", " "),
           '@reason' => $result['reason']->getMessage(),
+          '@url' => $api_url . '/' . $resource,
+          '@payload' => strtr(print_r($queries[$index]['payload'], TRUE), "\n", " "),
         ]);
       }
 
-      // Cache the data unless cache is disabled or there was an issue with the
-      // request in which case $data is NULL.
-      if (isset($cache_ids, $cache_ids[$index], $queries[$index]['resource'])) {
-        $tags = $this->getCacheTags($queries[$index]['resource']);
-        $this->cacheBackend->set($cache_ids[$index], $data, $this->getCacheExpiration(), $tags);
+      if ($raw === NULL || $raw === '') {
+        $results[$index] = FALSE;
+        $this->cacheFailure($cache_id, $resource, $failure_lifetime);
+        continue;
       }
 
-      $results[$index] = $data;
+      $decoded = $this->decodeApiJsonObject($raw);
+      if ($decoded === NULL) {
+        $this->getLogger()->notice('[@request_id] Unable to decode ReliefWeb API data for request @url with payload @payload', [
+          '@request_id' => $request_id,
+          '@url' => $api_url . '/' . $resource,
+          '@payload' => strtr(print_r($queries[$index]['payload'], TRUE), "\n", " "),
+        ]);
+        $results[$index] = FALSE;
+        $this->cacheFailure($cache_id, $resource, $failure_lifetime);
+        continue;
+      }
+
+      // Cache valid JSON object bodies only.
+      if ($cache_id !== NULL) {
+        $tags = $this->getCacheTags($resource);
+        $this->cacheBackend->set($cache_id, $raw, $this->getCacheExpiration(), $tags);
+      }
+
+      $results[$index] = $decode ? $decoded : $raw;
     }
 
-    // We don't store the decoded data. This is to ensure that we can use the
-    // same cached data regardless of whether to return JSON data or not.
-    if ($decode) {
-      foreach ($results as $index => $data) {
-        if (!empty($data)) {
-          // Decode the data, skip if invalid.
-          try {
-            $data = json_decode($data, TRUE, 512, JSON_THROW_ON_ERROR);
-          }
-          catch (\Exception $exception) {
-            $data = NULL;
-            $this->getLogger()->notice('Unable to decode ReliefWeb API data for request @url with payload @payload', [
-              '@url' => $api_url . '/' . $queries[$index]['resource'],
-              '@payload' => strtr(print_r($queries[$index]['payload'], TRUE), "\n", " "),
-            ]);
-          }
-
-          // Add the resulting data with same index as the query.
-          $results[$index] = $data;
+    // Merge resource cache tags and max-age so callers can apply this to their
+    // render arrays without re-checking. Set max-age once after the loop so a
+    // later success cannot overwrite an earlier failure's max-age.
+    if ($cacheability !== NULL) {
+      $failed = FALSE;
+      foreach ($queries as $index => $query) {
+        if (!empty($query['resource'])) {
+          $cacheability->addCacheTags($this->getCacheTags($query['resource']));
+        }
+        // Failures are NULL (unset) or FALSE (negative-cache / just failed).
+        if (!isset($results[$index]) || $results[$index] === FALSE) {
+          $failed = TRUE;
+        }
+      }
+      if ($failed) {
+        if ($failure_lifetime > 0) {
+          $cacheability->addCacheTags([$this->getFailureCacheTag()]);
+          $cacheability->setCacheMaxAge($failure_lifetime);
+        }
+        else {
+          $cacheability->setCacheMaxAge(0);
         }
       }
     }
+
+    // Callers expect NULL on failure, not the internal FALSE marker.
+    foreach ($results as $index => $result) {
+      if ($result === FALSE) {
+        $results[$index] = NULL;
+      }
+    }
+
     return $results;
   }
 
   /**
-   * Build an API URL.
-   *
-   * This is mostly used to build a suggestion API URL.
-   *
-   * @param string $resource
-   *   API resource.
-   * @param array $parameters
-   *   Query parameters.
-   * @param bool $suggest_url
-   *   TRUE to create a suggestion URL (for example to use in the UI filters).
-   *
-   * @return string
-   *   API URL.
+   * {@inheritdoc}
    */
-  public function buildApiUrl(
+  public function buildSuggestApiUrl(
     string $resource,
     array $parameters = [],
-    bool $suggest_url = TRUE,
+  ): string {
+    // Nginx injects appname, preset, profile, and slim.
+    unset($parameters['appname'], $parameters['preset'], $parameters['profile'], $parameters['slim']);
+    // Remove the search query. We will add it back with `%QUERY` as value
+    // later so that it can be replaced with the appropriate query string
+    // in the river filter UI for example.
+    unset($parameters['query']['value']);
+    if (isset($parameters['query']) && $parameters['query'] === []) {
+      unset($parameters['query']);
+    }
+    if (empty($parameters['sort'])) {
+      $parameters['sort'] = ['score:desc', 'name.collation_en:asc'];
+    }
+
+    $api_query = '?' . http_build_query($parameters);
+    // '%QUERY' is added after the http_build_query so that it's not encoded
+    // and appears as the query string value.
+    $api_query .= '&' . rawurlencode('query[value]') . '=%QUERY';
+
+    return '/api-suggest/' . $resource . $api_query;
+  }
+
+  /**
+   * {@inheritdoc}
+   */
+  public function buildExternalApiUrl(
+    string $resource,
+    array $parameters = [],
   ): string {
     // We use a potentially different api url for the facets because it's
     // called from javascript. This is notably useful for dev/stage as the
@@ -386,64 +444,31 @@ class ReliefWebApiClient {
       $parameters['appname'] = $this->getAppName();
     }
     if (empty($parameters['preset'])) {
-      $parameters['preset'] = $suggest_url ? 'suggest' : 'latest';
+      $parameters['preset'] = 'latest';
     }
     if (empty($parameters['profile'])) {
-      $parameters['profile'] = $suggest_url ? 'suggest' : 'list';
-    }
-
-    // Remove the search query. We will add it back with `%QUERY` as value
-    // later so that is can be replaced with the appropriate query string
-    // in the river filter UI for example.
-    if ($suggest_url) {
-      unset($parameters['query']['value']);
+      $parameters['profile'] = 'list';
     }
 
     // No need to return extra data.
     $parameters['slim'] = 1;
 
-    // Generate the API URL parameters.
-    $api_query = '?' . http_build_query($parameters);
-
-    // '%QUERY' is added after the http_build_query so that it's not encoded
-    // and appears as the query string value.
-    if ($suggest_url) {
-      $api_query .= '&' . rawurlencode('query[value]') . '=%QUERY';
-    }
-
-    return $api_url . '/' . $resource . $api_query;
+    return $api_url . '/' . $resource . '?' . http_build_query($parameters);
   }
 
   /**
-   * Submit content.
-   *
-   * @param string $resource
-   *   API resource.
-   * @param array $payload
-   *   Content to submit.
-   * @param array $headers
-   *   Request headers. This notably must include the X-RW-POST-API-KEY and
-   *   X-RW-POST-API-PROVIDER headers.
-   * @param int $timeout
-   *   Request timeout.
-   *
-   * @return array
-   *   An associative array with the response status code and data.
-   *
-   * @throws \Exception
-   *   An exception if the request was not successful.
-   *
-   * @todo review the return value.
+   * {@inheritdoc}
    */
   public function submitContent(
     string $resource,
     array $payload,
     array $headers,
-    int $timeout = 5,
+    ?int $timeout = NULL,
   ): array {
     $api_url = $this->getApiUrl();
     $appname = $this->getAppName();
     $verify_ssl = $this->verifySsl();
+    $timeout ??= $this->getTimeout();
 
     $url = rtrim($api_url) . '/' . ltrim($resource, '/');
     $url .= '?' . http_build_query(['appname' => $appname]);
@@ -559,7 +584,7 @@ class ReliefWebApiClient {
         $url = rtrim($url, '/') . '/' . $schema_file;
       }
 
-      $timeout = 5;
+      $timeout = $this->getTimeout();
 
       try {
         $response = $this->httpClient->get($url, options: [
@@ -611,15 +636,7 @@ class ReliefWebApiClient {
   }
 
   /**
-   * Sanitize and simplify an API query payload.
-   *
-   * @param array $payload
-   *   API query payload.
-   * @param bool $combine
-   *   TRUE to optimize the filters by combining their values when possible.
-   *
-   * @return array
-   *   Sanitized payload.
+   * {@inheritdoc}
    */
   public function sanitizePayload(array $payload, bool $combine = FALSE): array {
     if (empty($payload)) {
@@ -771,10 +788,7 @@ class ReliefWebApiClient {
   }
 
   /**
-   * Get the ReliefWeb UUID namespace.
-   *
-   * @return string
-   *   UUID to use as namespace to generate V5 UUIDs.
+   * {@inheritdoc}
    */
   public function getNamespaceUuid(): string {
     /* The default namespace is the UUID generated with
@@ -783,13 +797,7 @@ class ReliefWebApiClient {
   }
 
   /**
-   * Update the host of API URLs.
-   *
-   * Note: this mostly for development to convert the URLs from the API used
-   * for dev (ex: stage) to URLs with the current host and scheme.
-   *
-   * @param array $data
-   *   API data.
+   * {@inheritdoc}
    */
   public static function updateApiUrls(array &$data): void {
     $request = \Drupal::request();
@@ -857,6 +865,32 @@ class ReliefWebApiClient {
   }
 
   /**
+   * Get the request-id prefix to use in the API queries.
+   *
+   * @return string
+   *   Request ID prefix.
+   */
+  protected function getRequestIdPrefix(): string {
+    return $this->config()->get('request_id_prefix') ?: 'rw';
+  }
+
+  /**
+   * Get the full request-id for a query, for URL params and log messages.
+   *
+   * @param array $query
+   *   Query definition that may contain a request_id suffix.
+   *
+   * @return string
+   *   Prefixed request-id, or '-' when unset.
+   */
+  protected function getQueryRequestId(array $query): string {
+    if (!empty($query['request_id']) && is_string($query['request_id'])) {
+      return $this->getRequestIdPrefix() . '.' . $query['request_id'];
+    }
+    return '-';
+  }
+
+  /**
    * Check if certificate verification is enabled.
    *
    * @return bool
@@ -867,6 +901,33 @@ class ReliefWebApiClient {
       $this->verifySsl = $this->config()->get('verify_ssl') ?: TRUE;
     }
     return $this->verifySsl;
+  }
+
+  /**
+   * Decode a ReliefWeb API JSON object body.
+   *
+   * @param string $raw
+   *   Raw response body.
+   *
+   * @return array|null
+   *   Associative array when the body is a JSON object, NULL otherwise.
+   */
+  protected function decodeApiJsonObject(string $raw): ?array {
+    try {
+      $decoded = json_decode($raw, TRUE, 512, JSON_THROW_ON_ERROR);
+    }
+    catch (\JsonException $exception) {
+      return NULL;
+    }
+
+    // Callers expect an object payload (data, totalCount, etc.), not a list
+    // or scalar. json_decode('{}', TRUE) becomes [] which array_is_list treats
+    // as a list and is also rejected, which is fine for this API.
+    if (!is_array($decoded) || array_is_list($decoded)) {
+      return NULL;
+    }
+
+    return $decoded;
   }
 
   /**
@@ -883,29 +944,95 @@ class ReliefWebApiClient {
   }
 
   /**
+   * Get the request timeout in seconds.
+   *
+   * @return int
+   *   Timeout from reliefweb_api.settings:timeout, falling back to 5.
+   */
+  protected function getTimeout(): int {
+    if (!isset($this->requestTimeout)) {
+      $timeout = (int) ($this->config()->get('timeout') ?? 5);
+      $this->requestTimeout = $timeout > 0 ? $timeout : 5;
+    }
+    return $this->requestTimeout;
+  }
+
+  /**
    * Get the cache lifetime in seconds.
    *
-   * @var int
+   * @return int
    *   Cache lifetime.
    */
-  protected function getCacheLifetime(): ?int {
+  protected function getCacheLifetime(): int {
     if (!isset($this->cacheLifetime)) {
-      $this->cacheLifetime = $this->config()->get('cache_lifetime') ?? 0;
+      $this->cacheLifetime = (int) ($this->config()->get('cache_lifetime') ?? 0);
     }
     return $this->cacheLifetime;
   }
 
   /**
+   * Get how long to cache failed queries before retrying.
+   *
+   * @return int
+   *   Failure cache lifetime in seconds; 0 disables negative caching.
+   */
+  protected function getFailureCacheLifetime(): int {
+    if (!isset($this->failureCacheLifetime)) {
+      $this->failureCacheLifetime = (int) ($this->config()->get('failure_cache_lifetime') ?? 60);
+    }
+    return $this->failureCacheLifetime;
+  }
+
+  /**
    * Get the cache expiration date.
    *
-   * @var int
+   * @return int
    *   Cache expiration.
    */
-  protected function getCacheExpiration(): ?int {
+  protected function getCacheExpiration(): int {
     if ($this->getCacheLifetime() > 0) {
       return $this->time->getRequestTime() + $this->getCacheLifetime();
     }
     return CacheBackendInterface::CACHE_PERMANENT;
+  }
+
+  /**
+   * Mark a failed query to avoid immediate retries.
+   *
+   * @param string|null $cache_id
+   *   Cache ID for the query, or NULL when caching is disabled.
+   * @param string $resource
+   *   API resource for cache tags.
+   * @param int $failure_lifetime
+   *   How long to remember the failure; zero disables negative caching.
+   */
+  protected function cacheFailure(?string $cache_id, string $resource, int $failure_lifetime): void {
+    if ($cache_id === NULL || $failure_lifetime <= 0) {
+      return;
+    }
+    $tags = $resource !== '' ? $this->getCacheTags($resource) : [];
+    // Also tag with the failure marker so invalidating it clears both
+    // degraded pages and these API-bin negative-cache entries.
+    $tags[] = $this->getFailureCacheTag();
+    $this->cacheBackend->set(
+      $cache_id,
+      FALSE,
+      $this->time->getRequestTime() + $failure_lifetime,
+      $tags,
+    );
+  }
+
+  /**
+   * Cache tag for failed API queries and pages that embedded them.
+   *
+   * Used on API-bin negative-cache entries and bubbled page cacheability so
+   * invalidating it clears both layers.
+   *
+   * @return string
+   *   Failure cache tag.
+   */
+  protected function getFailureCacheTag(): string {
+    return $this->getCacheNamespace() . ':failure';
   }
 
   /**

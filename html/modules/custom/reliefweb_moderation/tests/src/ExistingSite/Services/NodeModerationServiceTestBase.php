@@ -130,6 +130,26 @@ abstract class NodeModerationServiceTestBase extends ExistingSiteBase {
   }
 
   /**
+   * Get the expected terminal statuses for this bundle.
+   *
+   * @return list<string>
+   *   Status machine names locked for partner resubmission.
+   */
+  protected function getExpectedTerminalStatuses(): array {
+    return ['refused', 'duplicate'];
+  }
+
+  /**
+   * Test getTerminalStatuses.
+   */
+  public function testGetTerminalStatuses(): void {
+    $this->assertSame(
+      $this->getExpectedTerminalStatuses(),
+      $this->getModerationService()->getTerminalStatuses(),
+    );
+  }
+
+  /**
    * Get the viewable statuses for testing.
    *
    * @return array
@@ -336,7 +356,7 @@ abstract class NodeModerationServiceTestBase extends ExistingSiteBase {
         'view any content',
         'edit any ' . $bundle . ' content',
         'delete any ' . $bundle . ' content',
-        'edit archived content',
+        'edit archive content',
       ],
       'edit_all_special' => [
         'access content',
@@ -344,7 +364,7 @@ abstract class NodeModerationServiceTestBase extends ExistingSiteBase {
         'edit any ' . $bundle . ' content',
         'delete any ' . $bundle . ' content',
         'edit refused content',
-        'edit archived content',
+        'edit archive content',
         'edit duplicate content',
       ],
       'bypass_node_access' => [
@@ -479,6 +499,24 @@ abstract class NodeModerationServiceTestBase extends ExistingSiteBase {
   }
 
   /**
+   * Body field values for report nodes so empty-content demotion does not fire.
+   *
+   * @return array
+   *   Body field values, or an empty array for non-report bundles.
+   */
+  protected function getReportBodyFieldValues(): array {
+    if ($this->getBundle() !== 'report') {
+      return [];
+    }
+    return [
+      'body' => [
+        'value' => 'Test report body content.',
+        'format' => 'markdown',
+      ],
+    ];
+  }
+
+  /**
    * Create test nodes with different moderation statuses.
    */
   protected function createTestNodes(): void {
@@ -493,7 +531,7 @@ abstract class NodeModerationServiceTestBase extends ExistingSiteBase {
         'field_source' => [
           ['target_id' => $this->testSource->id()],
         ],
-      ]);
+      ] + $this->getReportBodyFieldValues());
     }
 
     $this->testNodes['affiliated_draft'] = $this->createNode([
@@ -513,7 +551,7 @@ abstract class NodeModerationServiceTestBase extends ExistingSiteBase {
       'field_source' => [
         ['target_id' => $this->testSource->id()],
       ],
-    ]);
+    ] + $this->getReportBodyFieldValues());
   }
 
   /**
@@ -991,7 +1029,7 @@ abstract class NodeModerationServiceTestBase extends ExistingSiteBase {
       'field_source' => [
         ['target_id' => $this->testSource->id()],
       ],
-    ]);
+    ] + $this->getReportBodyFieldValues());
 
     $this->setCurrentUser($affiliated_user);
 

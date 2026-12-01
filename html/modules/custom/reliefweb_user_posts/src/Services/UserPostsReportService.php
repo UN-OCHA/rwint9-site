@@ -24,6 +24,7 @@ class UserPostsReportService extends UserPostsServiceBase {
       'on-hold' => $this->t('On-hold'),
       'to-review' => $this->t('To review'),
       'published' => $this->t('Published'),
+      'withdrawn' => $this->t('Withdrawn'),
       'refused' => $this->t('Refused'),
       'embargoed' => $this->t('Embargoed'),
       'reference' => $this->t('Reference'),

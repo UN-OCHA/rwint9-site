@@ -14,12 +14,15 @@ use Drupal\Core\Entity\EntityFieldManagerInterface;
 use Drupal\Core\Entity\EntityInterface;
 use Drupal\Core\Entity\EntityOwnerInterface;
 use Drupal\Core\Entity\RevisionLogInterface;
+use Drupal\reliefweb_revisions\EntityRevisionedInterface;
 use Drupal\Core\Hook\Attribute\Hook;
 use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\Core\Hook\Order\OrderAfter;
 use Drupal\Core\Hook\Order\OrderBefore;
 use Drupal\ocha_content_classification\Entity\ClassificationWorkflowInterface;
+use Drupal\ocha_content_classification\Enum\ClassificationMessage;
+use Drupal\ocha_content_classification\Enum\ClassificationStatus;
 use Drupal\ocha_content_classification\Service\ContentEntityClassifierInterface;
 use Drupal\reliefweb_content_analyzer\ReportDuplicateMatch\DuplicateMatchApplyContext;
 use Drupal\reliefweb_content_analyzer\ReportSeriesMatch\Dto\SeriesMatchEvidence;
@@ -54,6 +57,10 @@ use Symfony\Component\DependencyInjection\Attribute\Autowire;
  * The result is:
  * - Rev 1: original submission snapshot (draft; revertable).
  * - Rev 2: series-applied fields and final moderation status.
+ *
+ * After rev 2, a terminal OCHA classification progress record is written so
+ * later editorial saves do not re-queue classification (and demote publication
+ * via importer prevent_publication) just because the skip left no progress row.
  */
 final class ReportSeriesMatchClassificationHooks {
 
@@ -226,8 +233,8 @@ final class ReportSeriesMatchClassificationHooks {
 
     // Restore the original revision log captured before rev 1 annotations so
     // that rev 2 starts from the submitter's/importer's original message.
-    if ($entity instanceof RevisionLogInterface) {
-      $entity->setRevisionLogMessage($context->originalRevisionLog);
+    if ($entity instanceof EntityRevisionedInterface) {
+      $entity->updateRevisionLogMessage($context->originalRevisionLog, 'replace', FALSE);
     }
 
     // Apply proposed field values to the entity.
@@ -264,6 +271,10 @@ final class ReportSeriesMatchClassificationHooks {
     // Insert the tracking row pointing at rev 2.
     $minimum_series = $this->workflowSettings()->minimumSeriesConfidence;
     $this->insertMatchRecord($entity, $context, $minimum_series);
+
+    // Persist a terminal OCHA progress record so later saves do not re-queue.
+    $this->markOchaClassificationSkippedAsCompleted($entity);
+
     SeriesMatchApplyContext::detach($entity);
   }
 
@@ -593,7 +604,7 @@ final class ReportSeriesMatchClassificationHooks {
     float $series_confidence,
     ?string $pre_draft_status,
   ): void {
-    if (!($entity instanceof RevisionLogInterface)) {
+    if (!($entity instanceof EntityRevisionedInterface)) {
       return;
     }
 
@@ -634,7 +645,7 @@ final class ReportSeriesMatchClassificationHooks {
     float $series_confidence,
     float $tagging_confidence,
   ): void {
-    if (!($entity instanceof RevisionLogInterface)) {
+    if (!($entity instanceof EntityRevisionedInterface)) {
       return;
     }
 
@@ -668,7 +679,7 @@ final class ReportSeriesMatchClassificationHooks {
     string $applied_moderation,
     string $baseline,
   ): void {
-    if (!($entity instanceof RevisionLogInterface)) {
+    if (!($entity instanceof EntityRevisionedInterface)) {
       return;
     }
 
@@ -872,13 +883,11 @@ final class ReportSeriesMatchClassificationHooks {
    *   The message to append.
    */
   protected function appendToRevisionLog(EntityInterface $entity, string $message): void {
-    if (!($entity instanceof RevisionLogInterface) || $message === '') {
+    if (!($entity instanceof EntityRevisionedInterface) || $message === '') {
       return;
     }
 
-    $existing = trim((string) ($entity->getRevisionLogMessage() ?? ''));
-    $combined = $existing === '' ? $message : $existing . ' ' . $message;
-    $entity->setRevisionLogMessage($combined);
+    $entity->updateRevisionLogMessage($message, 'append');
   }
 
   /**
@@ -888,17 +897,41 @@ final class ReportSeriesMatchClassificationHooks {
    *   The report entity being saved.
    */
   protected function appendClassificationSkippedRevisionLog(EntityInterface $entity): void {
-    if (!($entity instanceof RevisionLogInterface)) {
+    if (!($entity instanceof EntityRevisionedInterface)) {
       return;
     }
 
-    $message = 'Automated classification skipped.';
-    $existing = trim((string) ($entity->getRevisionLogMessage() ?? ''));
-    if ($existing !== '' && str_contains($existing, $message)) {
+    $entity->updateRevisionLogMessage('Automated classification skipped.', 'append');
+  }
+
+  /**
+   * Record classification as completed after series matching skipped it.
+   *
+   * Series skip only throws ClassificationSkippedException and does not write
+   * ocha_content_classification_progress. Imported reports often have
+   * check_user_permissions disabled, so a later editorial publish would
+   * re-queue classification and demote Published → pending. A Completed
+   * progress row prevents that while still allowing attachment-change requeue.
+   *
+   * @param \Drupal\Core\Entity\EntityInterface $entity
+   *   The saved report (rev 2).
+   */
+  protected function markOchaClassificationSkippedAsCompleted(EntityInterface $entity): void {
+    if (!$entity instanceof ContentEntityInterface || $entity->id() === NULL) {
       return;
     }
 
-    $this->appendToRevisionLog($entity, $message);
+    $workflow = $this->contentEntityClassifier->getWorkflowForEntity($entity);
+    if ($workflow === NULL) {
+      return;
+    }
+
+    $workflow->updateClassificationProgress(
+      $entity,
+      ClassificationMessage::FieldsAlreadySpecified,
+      ClassificationStatus::Completed,
+      TRUE,
+    );
   }
 
   /**

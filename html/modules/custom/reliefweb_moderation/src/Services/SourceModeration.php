@@ -3,11 +3,11 @@
 namespace Drupal\reliefweb_moderation\Services;
 
 use Drupal\Core\Link;
-use Drupal\Core\Session\AccountInterface;
 use Drupal\Core\Url;
 use Drupal\reliefweb_moderation\EntityModeratedInterface;
 use Drupal\reliefweb_moderation\Enum\PostingRight;
 use Drupal\reliefweb_moderation\ModerationServiceBase;
+use Drupal\reliefweb_revisions\EntityRevisionedInterface;
 
 /**
  * Moderation service for the source terms.
@@ -200,8 +200,8 @@ class SourceModeration extends ModerationServiceBase {
   /**
    * {@inheritdoc}
    */
-  public function isPublishedStatus($status, ?AccountInterface $account = NULL) {
-    return $status === 'active' || $status === 'inactive';
+  public function getPublishedStatuses(): array {
+    return ['active', 'inactive'];
   }
 
   /**
@@ -228,13 +228,13 @@ class SourceModeration extends ModerationServiceBase {
       }
 
       // Add a message if something changed.
-      if ($changed) {
+      if ($changed && $entity instanceof EntityRevisionedInterface) {
         $entity->setNewRevision(TRUE);
         $entity->setRevisionCreationTime(time());
-        $entity->setRevisionLogMessage(trim(implode(' ', [
+        $entity->updateRevisionLogMessage(
           'Posting rights changed to blocked due to source being blocked.',
-          $entity->getRevisionLogMessage() ?? '',
-        ])));
+          'prepend',
+        );
       }
     }
   }

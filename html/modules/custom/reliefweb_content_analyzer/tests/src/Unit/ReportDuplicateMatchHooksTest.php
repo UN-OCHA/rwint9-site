@@ -11,6 +11,9 @@ use Drupal\Core\Logger\LoggerChannelFactoryInterface;
 use Drupal\Core\Messenger\MessengerInterface;
 use Drupal\Core\Session\AccountInterface;
 use Drupal\ocha_content_classification\Entity\ClassificationWorkflowInterface;
+use Drupal\ocha_content_classification\Enum\ClassificationMessage;
+use Drupal\ocha_content_classification\Enum\ClassificationStatus;
+use Drupal\ocha_content_classification\Service\ContentEntityClassifierInterface;
 use Drupal\reliefweb_api\Indexing\ReliefWebApiIndexingSkipStore;
 use Drupal\reliefweb_content_analyzer\Hook\ReportDuplicateMatchHooks;
 use Drupal\reliefweb_content_analyzer\ReportDuplicateMatch\Dto\DuplicateMatch;
@@ -31,6 +34,8 @@ use Psr\Log\LoggerInterface;
 #[Group('reliefweb_content_analyzer')]
 class ReportDuplicateMatchHooksTest extends UnitTestCase {
 
+  use RevisionLogMockTrait;
+
   /**
    * Builds a hook instance with stubbed services.
    *
@@ -40,6 +45,8 @@ class ReportDuplicateMatchHooksTest extends UnitTestCase {
    *   Optional matcher stub.
    * @param \Drupal\Core\Session\AccountInterface|null $account
    *   Optional current user stub.
+   * @param \Drupal\ocha_content_classification\Service\ContentEntityClassifierInterface|null $classifier
+   *   Optional classifier stub.
    *
    * @return \Drupal\reliefweb_content_analyzer\Hook\ReportDuplicateMatchHooks
    *   Hook instance ready for testing.
@@ -48,6 +55,7 @@ class ReportDuplicateMatchHooksTest extends UnitTestCase {
     array $config_values = [],
     ?ReportDuplicateMatcherInterface $matcher = NULL,
     ?AccountInterface $account = NULL,
+    ?ContentEntityClassifierInterface $classifier = NULL,
   ): ReportDuplicateMatchHooks {
     $logger_factory = $this->createStub(LoggerChannelFactoryInterface::class);
     $logger_factory->method('get')->willReturn($this->createStub(LoggerInterface::class));
@@ -58,6 +66,7 @@ class ReportDuplicateMatchHooksTest extends UnitTestCase {
       $account ?? $this->buildAccountWithFormAutomationPermission(),
       $this->createStub(MessengerInterface::class),
       $logger_factory,
+      $classifier ?? $this->createStub(ContentEntityClassifierInterface::class),
     );
   }
 
@@ -222,11 +231,8 @@ class ReportDuplicateMatchHooksTest extends UnitTestCase {
     $this->configureNewReport($entity);
     $entity->expects($this->once())->method('setModerationStatus')->with('draft');
 
-    $capturedMessage = NULL;
-    $entity->method('setRevisionLogMessage')
-      ->willReturnCallback(static function (string $msg) use (&$capturedMessage): void {
-        $capturedMessage = $msg;
-      });
+    $log = 'Import log.';
+    $this->wireRevisionLogMock($entity, $log);
 
     $hooks->entityPresave($entity);
 
@@ -240,12 +246,11 @@ class ReportDuplicateMatchHooksTest extends UnitTestCase {
     $this->assertSame('duplicate', $context->targetStatus);
     $this->assertTrue(ReliefWebApiIndexingSkipStore::consumeSkip($entity));
 
-    $this->assertNotNull($capturedMessage);
-    $this->assertStringStartsWith('Import log.', $capturedMessage);
-    $this->assertStringContainsString('Near-duplicate of: Matched report (nid 42, ' . $method . ' 95%)', $capturedMessage);
+    $this->assertStringStartsWith('Import log.', $log);
+    $this->assertStringContainsString('Near-duplicate of: [#42](/node/42) (' . $method . ' 95%).', $log);
     $this->assertStringContainsString(
       'Moderation status: draft (original: published, reason: interim while applying duplicate status).',
-      $capturedMessage,
+      $log,
     );
   }
 
@@ -409,14 +414,7 @@ class ReportDuplicateMatchHooksTest extends UnitTestCase {
     $entity->method('bundle')->willReturn('report');
 
     $currentLog = 'draft detection log';
-    $entity->method('getRevisionLogMessage')
-      ->willReturnCallback(static function () use (&$currentLog): string {
-        return $currentLog;
-      });
-    $entity->method('setRevisionLogMessage')
-      ->willReturnCallback(static function (string $msg) use (&$currentLog): void {
-        $currentLog = $msg;
-      });
+    $this->wireRevisionLogMock($entity, $currentLog);
 
     $entity->expects($this->once())->method('setNewRevision')->with(TRUE);
     $entity->expects($this->once())->method('save');
@@ -436,7 +434,51 @@ class ReportDuplicateMatchHooksTest extends UnitTestCase {
 
     $this->assertNull(DuplicateMatchApplyContext::fromEntity($entity));
     $this->assertStringStartsWith('Import log.', $currentLog);
-    $this->assertStringContainsString('Near-duplicate of: Matched report (nid 42, jaccard 95%)', $currentLog);
+    $this->assertStringContainsString('Near-duplicate of: [#42](/node/42) (jaccard 95%).', $currentLog);
+  }
+
+  /**
+   * After a successful apply save, marks classification progress completed.
+   */
+  public function testEntityAfterSaveMarksOchaClassificationCompleted(): void {
+    $workflow = $this->createMock(ClassificationWorkflowInterface::class);
+    $workflow->expects($this->once())
+      ->method('updateClassificationProgress')
+      ->with(
+        $this->isInstanceOf(SeriesMatchTestEntityInterface::class),
+        ClassificationMessage::FieldsAlreadySpecified,
+        ClassificationStatus::Completed,
+        TRUE,
+      );
+
+    $classifier = $this->createMock(ContentEntityClassifierInterface::class);
+    $classifier->expects($this->once())
+      ->method('getWorkflowForEntity')
+      ->willReturn($workflow);
+
+    $hooks = $this->buildHooks([], NULL, NULL, $classifier);
+
+    $entity = $this->buildEntityMock();
+    $entity->method('getEntityTypeId')->willReturn('node');
+    $entity->method('bundle')->willReturn('report');
+    $entity->method('id')->willReturn(99);
+    $log = '';
+    $this->wireRevisionLogMock($entity, $log);
+    $entity->expects($this->once())->method('setNewRevision')->with(TRUE);
+    $entity->expects($this->once())->method('save');
+
+    DuplicateMatchApplyContext::attach(
+      $entity,
+      DuplicateMatchApplyContext::createForDetectPass(
+        $this->buildMatchResult(),
+        FALSE,
+        'Import log.',
+        'published',
+        'duplicate',
+      ),
+    );
+
+    $hooks->entityAfterSave($entity);
   }
 
   /**
@@ -462,22 +504,17 @@ class ReportDuplicateMatchHooksTest extends UnitTestCase {
       'duplicate' => 'Duplicate',
       'published' => 'Published',
     ]);
-    $entity->method('getRevisionLogMessage')->willReturn('Near-duplicate of: Matched report (nid 42, jaccard 95%)');
     $entity->expects($this->once())->method('setModerationStatus')->with('duplicate');
 
-    $capturedMessage = NULL;
-    $entity->method('setRevisionLogMessage')
-      ->willReturnCallback(static function (string $msg) use (&$capturedMessage): void {
-        $capturedMessage = $msg;
-      });
+    $log = 'Near-duplicate of: [#42](/node/42) (jaccard 95%).';
+    $this->wireRevisionLogMock($entity, $log);
 
     $hooks->entityPresaveModerationAfterPostingRights($entity);
 
     $this->assertSame('duplicate', $context->appliedModerationStatus);
-    $this->assertNotNull($capturedMessage);
     $this->assertStringContainsString(
       'Moderation status: duplicate (original: published, reason: near-duplicate detection).',
-      $capturedMessage,
+      $log,
     );
   }
 
@@ -499,12 +536,8 @@ class ReportDuplicateMatchHooksTest extends UnitTestCase {
       ),
     );
 
-    $entity->method('getRevisionLogMessage')->willReturn('Near-duplicate of: Matched report (nid 42, jaccard 95%)');
-    $capturedMessage = NULL;
-    $entity->method('setRevisionLogMessage')
-      ->willReturnCallback(static function (string $msg) use (&$capturedMessage): void {
-        $capturedMessage = $msg;
-      });
+    $log = 'Near-duplicate of: [#42](/node/42) (jaccard 95%).';
+    $this->wireRevisionLogMock($entity, $log);
 
     $skip = FALSE;
     $hooks->skipClassificationAlter(
@@ -514,8 +547,7 @@ class ReportDuplicateMatchHooksTest extends UnitTestCase {
     );
 
     $this->assertTrue($skip);
-    $this->assertNotNull($capturedMessage);
-    $this->assertStringContainsString('Automated classification skipped.', $capturedMessage);
+    $this->assertStringContainsString('Automated classification skipped.', $log);
   }
 
   /**
