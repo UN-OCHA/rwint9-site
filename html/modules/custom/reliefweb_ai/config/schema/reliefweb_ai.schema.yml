@@ -30,3 +30,14 @@ reliefweb_ai.settings:
         eld_database:
           type: string
           label: 'Eld ngram database size (small, medium, large, or extralarge).'
+    content_format_detection:
+      type: mapping
+      label: 'Settings for content format detection heuristics.'
+      mapping:
+        term_ids:
+          type: mapping
+          label: 'Content format taxonomy term IDs keyed by logical name.'
+          mapping:
+            un_document:
+              type: integer
+              label: 'Term ID for the UN Document content format.'

@@ -14,6 +14,7 @@ use Drupal\Core\Extension\ModuleHandlerInterface;
 use Drupal\reliefweb_ai\Dto\ReportLanguageDetectionResult;
 use Drupal\reliefweb_ai\Enum\LanguageDetectionSample;
 use Drupal\reliefweb_ai\Enum\LanguageDetectionSource;
+use Drupal\reliefweb_ai\Service\ReportAttachmentTextStore;
 use Drupal\reliefweb_ai\Service\ReportLanguageDetector;
 use Drupal\reliefweb_revisions\EntityRevisionedInterface;
 use Drupal\reliefweb_utility\Helpers\RevisionLogHelper;
@@ -208,7 +209,7 @@ class ReportLanguageDetectorTest extends UnitTestCase {
         Connection $database,
         array $language_map,
       ) {
-        parent::__construct($config_factory, $module_handler, $database);
+        parent::__construct($config_factory, $module_handler, $database, new ReportAttachmentTextStore());
         $this->testLanguageMap = $language_map;
       }
 
@@ -304,7 +305,7 @@ class ReportLanguageDetectorTest extends UnitTestCase {
         array $language_map,
         string $body_text,
       ) {
-        parent::__construct($config_factory, $module_handler, $database);
+        parent::__construct($config_factory, $module_handler, $database, new ReportAttachmentTextStore());
         $this->testLanguageMap = $language_map;
         $this->bodyText = $body_text;
       }
@@ -403,7 +404,7 @@ class ReportLanguageDetectorTest extends UnitTestCase {
         Connection $database,
         array $language_map,
       ) {
-        parent::__construct($config_factory, $module_handler, $database);
+        parent::__construct($config_factory, $module_handler, $database, new ReportAttachmentTextStore());
         $this->testLanguageMap = $language_map;
       }
 
@@ -491,7 +492,7 @@ class ReportLanguageDetectorTest extends UnitTestCase {
         Connection $database,
         array $language_map,
       ) {
-        parent::__construct($config_factory, $module_handler, $database);
+        parent::__construct($config_factory, $module_handler, $database, new ReportAttachmentTextStore());
         $this->testLanguageMap = $language_map;
       }
 
@@ -864,7 +865,7 @@ class ReportLanguageDetectorTest extends UnitTestCase {
         array $language_map,
         ?string $attachment_sample,
       ) {
-        parent::__construct($config_factory, $module_handler, $database, $language_detector);
+        parent::__construct($config_factory, $module_handler, $database, new ReportAttachmentTextStore(), $language_detector);
         $this->testLanguageMap = $language_map;
         $this->forcedAttachmentSample = $attachment_sample;
       }

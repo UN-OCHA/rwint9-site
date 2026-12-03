@@ -45,6 +45,8 @@ class ReportLanguageDetector {
    *   The module handler.
    * @param \Drupal\Core\Database\Connection $database
    *   The database connection.
+   * @param \Drupal\reliefweb_ai\Service\ReportAttachmentTextStore $attachmentTextStore
+   *   Request-scoped attachment stext cache shared with format detection.
    * @param callable|null $language_detector
    *   Optional callable that returns an ISO 639-1 code (or "und") for a text
    *   sample. When set, non-und results are treated as always reliable (tests).
@@ -53,6 +55,7 @@ class ReportLanguageDetector {
     protected readonly ConfigFactoryInterface $configFactory,
     protected readonly ModuleHandlerInterface $moduleHandler,
     protected readonly Connection $database,
+    protected readonly ReportAttachmentTextStore $attachmentTextStore,
     ?callable $language_detector = NULL,
   ) {
     $this->languageDetector = $language_detector;
@@ -448,7 +451,7 @@ class ReportLanguageDetector {
         $pages_to_scan = $max_pages;
       }
 
-      $pages = $item->extractStructuredTextSpans(1, $pages_to_scan);
+      $pages = $this->attachmentTextStore->getSpans($item, 1, $pages_to_scan);
       if ($pages === []) {
         continue;
       }

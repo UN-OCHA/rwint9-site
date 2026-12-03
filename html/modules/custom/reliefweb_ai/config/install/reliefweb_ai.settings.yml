@@ -7,3 +7,6 @@ language_detection:
   title_min_chars: 40
   score_margin_min: 0.10
   eld_database: medium
+content_format_detection:
+  term_ids:
+    un_document: 11
