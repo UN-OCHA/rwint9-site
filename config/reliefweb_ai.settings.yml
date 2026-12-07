@@ -11,4 +11,17 @@ language_detection:
   eld_database: medium
 content_format_detection:
   term_ids:
+    news_and_press_release: 8
+    situation_report: 10
+    map: 12
+    infographic: 12570
+    analysis: 3
+    other: 9
+    assessment: 5
+    manual_and_guideline: 7
+    appeal: 4
     un_document: 11
+    evaluation_and_lessons_learned: 6
+  title_image_classify:
+    timeout: 30
+    image_style: large

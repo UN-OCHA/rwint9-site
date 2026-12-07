@@ -8,13 +8,23 @@ use Drupal\Core\Cache\Cache;
 use Drupal\Core\Cache\CacheBackendInterface;
 use Drupal\Core\Config\ConfigFactoryInterface;
 use Drupal\Core\Database\Connection;
+use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\Entity\FieldableEntityInterface;
+use Drupal\Core\File\FileSystemInterface;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
+use Drupal\image\ImageStyleInterface;
 use Drupal\reliefweb_ai\Dto\ReportContentFormatDetectionResult;
 use Drupal\reliefweb_ai\Enum\ContentFormatDetectionSource;
+use Drupal\reliefweb_ai\Enum\ContentFormatTermKey;
 use Drupal\reliefweb_files\Plugin\Field\FieldType\ReliefWebFile;
+use Drupal\reliefweb_ocha_ai_helper\Dto\ContentFormatClassifyRequest;
+use Drupal\reliefweb_ocha_ai_helper\Dto\ContentFormatClassifyResponse;
+use Drupal\reliefweb_ocha_ai_helper\Exception\OchaAiHelperRequestException;
+use Drupal\reliefweb_ocha_ai_helper\Service\OchaAiHelperClient;
 use Drupal\reliefweb_revisions\EntityRevisionedInterface;
 use Drupal\reliefweb_utility\Helpers\UnDocumentSymbolHelper;
+use Psr\Log\LoggerInterface;
+use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
 /**
  * Detects and sets report content format after classification.
@@ -22,23 +32,28 @@ use Drupal\reliefweb_utility\Helpers\UnDocumentSymbolHelper;
 class ReportContentFormatDetector {
 
   /**
-   * Config key for the UN Document content format term ID.
-   */
-  public const TERM_ID_KEY_UN_DOCUMENT = 'un_document';
-
-  /**
    * Cache ID for content_format vocabulary term IDs.
    */
   public const CONTENT_FORMAT_TIDS_CID = 'reliefweb_ai:content_format_tids';
 
   /**
-   * Verified content format term IDs keyed by config key.
+   * Verified content format term IDs keyed by ContentFormatTermKey value.
    *
    * NULL means not yet resolved; missing/invalid IDs are omitted.
    *
    * @var array<string, int>|null
    */
   private ?array $verifiedContentFormatTermIds = NULL;
+
+  /**
+   * Whether missing taxonomy term IDs have already been logged.
+   */
+  private bool $loggedMissingTermIds = FALSE;
+
+  /**
+   * Short miss reason for the latest resolveContentFormat() cascade.
+   */
+  private ?string $cascadeMissDetail = NULL;
 
   /**
    * Constructs a ReportContentFormatDetector.
@@ -51,12 +66,26 @@ class ReportContentFormatDetector {
    *   Database connection used to load content_format term IDs.
    * @param \Drupal\Core\Cache\CacheBackendInterface $cache
    *   Cache backend for content_format term IDs.
+   * @param \Drupal\Core\Entity\EntityTypeManagerInterface $entityTypeManager
+   *   Entity type manager (image styles).
+   * @param \Drupal\Core\File\FileSystemInterface $fileSystem
+   *   File system helper for derivative realpaths.
+   * @param \Psr\Log\LoggerInterface $logger
+   *   Logger channel.
+   * @param \Drupal\reliefweb_ocha_ai_helper\Service\OchaAiHelperClient|null $ochaAiHelper
+   *   Shared ocha_ai_helper HTTP client (NULL when the helper module is not
+   *   enabled yet).
    */
   public function __construct(
     protected readonly ReportAttachmentTextStore $attachmentTextStore,
     protected readonly ConfigFactoryInterface $configFactory,
     protected readonly Connection $database,
     protected readonly CacheBackendInterface $cache,
+    protected readonly EntityTypeManagerInterface $entityTypeManager,
+    protected readonly FileSystemInterface $fileSystem,
+    #[Autowire(service: 'logger.channel.reliefweb_ai')]
+    protected readonly LoggerInterface $logger,
+    protected readonly ?OchaAiHelperClient $ochaAiHelper = NULL,
   ) {}
 
   /**
@@ -87,7 +116,7 @@ class ReportContentFormatDetector {
     }
 
     $outcome = $this->resolveContentFormat($entity);
-    if ($outcome === NULL) {
+    if (!$outcome->shouldApply()) {
       return NULL;
     }
 
@@ -107,15 +136,28 @@ class ReportContentFormatDetector {
   /**
    * Resolve content format via the heuristic cascade.
    *
+   * Always returns an outcome: heuristic hits apply a term; misses use source
+   * None so simulation can show why the classifier value was kept.
+   *
    * @param \Drupal\Core\Entity\FieldableEntityInterface $entity
    *   The entity being classified.
    *
-   * @return \Drupal\reliefweb_ai\Dto\ReportContentFormatDetectionResult|null
-   *   Resolution outcome, or NULL when no heuristic applies.
+   * @return \Drupal\reliefweb_ai\Dto\ReportContentFormatDetectionResult
+   *   Resolution outcome (apply via shouldApply()).
    */
-  public function resolveContentFormat(FieldableEntityInterface $entity): ?ReportContentFormatDetectionResult {
-    // @todo add more heuristics for other formats.
-    return $this->detectUnDocument($entity);
+  public function resolveContentFormat(FieldableEntityInterface $entity): ReportContentFormatDetectionResult {
+    // @todo add source-history heuristics (steps 3–4).
+    $this->cascadeMissDetail = NULL;
+    $hit = $this->detectUnDocument($entity) ?? $this->detectTitleImageFormat($entity);
+    if ($hit !== NULL) {
+      return $hit;
+    }
+
+    return new ReportContentFormatDetectionResult(
+      termId: NULL,
+      source: ContentFormatDetectionSource::None,
+      detail: $this->cascadeMissDetail,
+    );
   }
 
   /**
@@ -128,8 +170,9 @@ class ReportContentFormatDetector {
    *   UN Document result when a symbol is found, otherwise NULL.
    */
   public function detectUnDocument(FieldableEntityInterface $entity): ?ReportContentFormatDetectionResult {
-    $term_id = $this->getContentFormatTermId(self::TERM_ID_KEY_UN_DOCUMENT);
+    $term_id = $this->getContentFormatTermId(ContentFormatTermKey::UnDocument);
     if ($term_id === NULL) {
+      // Missing IDs are logged once in getVerifiedContentFormatTermIds().
       return NULL;
     }
 
@@ -174,17 +217,279 @@ class ReportContentFormatDetector {
   }
 
   /**
+   * Detect format via ocha_ai_helper title-image-fusion on PDF preview.
+   *
+   * @param \Drupal\Core\Entity\FieldableEntityInterface $entity
+   *   The entity being classified.
+   *
+   * @return \Drupal\reliefweb_ai\Dto\ReportContentFormatDetectionResult|null
+   *   Result when a known format label is returned (argmax; no probability
+   *   veto).
+   */
+  public function detectTitleImageFormat(FieldableEntityInterface $entity): ?ReportContentFormatDetectionResult {
+    if (!$entity->hasField('field_file') || $entity->get('field_file')->isEmpty()) {
+      $this->setMissDetail('no file');
+      return NULL;
+    }
+
+    if ($this->ochaAiHelper === NULL) {
+      $this->logger->warning('Title-image format classify skipped: reliefweb_ocha_ai_helper is not available.');
+      $this->setMissDetail('helper unavailable');
+      return NULL;
+    }
+
+    if (!$this->ochaAiHelper->isConfigured()) {
+      $this->logger->warning('Title-image format classify skipped: ocha_ai_helper base_url is empty.');
+      $this->setMissDetail('no helper base url');
+      return NULL;
+    }
+
+    $settings = $this->getTitleImageClassifySettings();
+    $title = (string) $entity->label();
+    $saw_previewable = FALSE;
+    $saw_preview_failure = FALSE;
+
+    foreach ($entity->get('field_file') as $item) {
+      if (!$item instanceof ReliefWebFile || !$item->canHaveGeneratedPreview()) {
+        continue;
+      }
+      $saw_previewable = TRUE;
+
+      $image_path = $this->ensureLargePreviewPath($item, $settings['image_style']);
+      if ($image_path === NULL) {
+        $saw_preview_failure = TRUE;
+        continue;
+      }
+
+      // Field API may return page_count as a numeric string.
+      $pagecount = $item->hasPageCount() ? (int) $item->getPageCount() : NULL;
+      $response = $this->callTitleImageClassify(
+        $title,
+        $pagecount,
+        $image_path,
+        $settings['timeout'],
+      );
+      if ($response === NULL) {
+        $this->setMissDetail('classify failed');
+        continue;
+      }
+
+      $label_enum = $response->labelEnum();
+      if ($label_enum === NULL) {
+        $this->logger->notice('Title-image format classify returned unknown label @label.', [
+          '@label' => $response->label,
+        ]);
+        $this->setMissDetail('unknown label: ' . $response->label);
+        return NULL;
+      }
+
+      $term_key = ContentFormatTermKey::fromLabel($label_enum);
+      $term_id = $this->getContentFormatTermId($term_key);
+      if ($term_id === NULL) {
+        $this->logger->warning('Title-image format classify term missing for @key (@label).', [
+          '@key' => $term_key->value,
+          '@label' => $response->label,
+        ]);
+        $this->setMissDetail('term missing: ' . $term_key->value);
+        return NULL;
+      }
+
+      // Top probability is a relative share among formats, not abstain
+      // confidence.
+      // Apply argmax when the label maps; do not surface the score in
+      // UI/revision since it's not a confidence score.
+      return new ReportContentFormatDetectionResult(
+        termId: $term_id,
+        source: ContentFormatDetectionSource::TitleImage,
+        detail: $response->label,
+      );
+    }
+
+    if (!$saw_previewable) {
+      $this->logger->notice('Title-image format classify skipped: no previewable PDF.');
+      $this->setMissDetail('no previewable file');
+    }
+    elseif ($saw_preview_failure) {
+      $this->setMissDetail('no preview');
+    }
+
+    return NULL;
+  }
+
+  /**
+   * Ensure a PDF preview exists and return the large derivative local path.
+   *
+   * @param \Drupal\reliefweb_files\Plugin\Field\FieldType\ReliefWebFile $item
+   *   PDF attachment field item.
+   * @param string $image_style_id
+   *   Image style machine name (e.g. large).
+   *
+   * @return string|null
+   *   Absolute local path to the derivative image, or NULL on failure.
+   */
+  protected function ensureLargePreviewPath(ReliefWebFile $item, string $image_style_id): ?string {
+    try {
+      if ($item->getPreviewPage() < 1) {
+        $item->get('preview_page')->setValue(1);
+      }
+
+      $preview = $item->getPreview(TRUE);
+      if ($preview === NULL) {
+        $this->logger->notice('Title-image format classify: PDF preview could not be generated.');
+        return NULL;
+      }
+
+      $source_uri = $preview->getFileUri();
+      if ($source_uri === '' || !is_string($source_uri)) {
+        $this->logger->warning('Title-image format classify: preview file URI missing.');
+        return NULL;
+      }
+
+      $style = $this->loadImageStyle($image_style_id);
+      if ($style === NULL) {
+        $this->logger->warning('Title-image format classify: image style @style missing.', [
+          '@style' => $image_style_id,
+        ]);
+        return NULL;
+      }
+
+      $derivative_uri = $style->buildUri($source_uri);
+      if (!file_exists($derivative_uri) && !$style->createDerivative($source_uri, $derivative_uri)) {
+        $this->logger->warning('Unable to create @style derivative for preview @uri.', [
+          '@style' => $image_style_id,
+          '@uri' => $source_uri,
+        ]);
+        return NULL;
+      }
+
+      $realpath = $this->fileSystem->realpath($derivative_uri);
+      if ($realpath === FALSE || $realpath === '' || !is_readable($realpath)) {
+        $this->logger->warning('Title-image format classify: @style derivative unreadable for @uri.', [
+          '@style' => $image_style_id,
+          '@uri' => $source_uri,
+        ]);
+        return NULL;
+      }
+
+      return $realpath;
+    }
+    catch (\Throwable $exception) {
+      $this->logger->warning('Failed ensuring large preview for title-image classify: @message', [
+        '@message' => $exception->getMessage(),
+      ]);
+      return NULL;
+    }
+  }
+
+  /**
+   * Call ocha_ai_helper content/format/classify (JSON + image_base64).
+   *
+   * @param string $title
+   *   Report title.
+   * @param int|null $pagecount
+   *   Attachment page count, or NULL when unknown.
+   * @param string $image_path
+   *   Absolute path to the preview derivative image.
+   * @param float $timeout
+   *   HTTP timeout seconds.
+   *
+   * @return \Drupal\reliefweb_ocha_ai_helper\Dto\ContentFormatClassifyResponse|null
+   *   Typed classify response, or NULL on failure.
+   */
+  protected function callTitleImageClassify(
+    string $title,
+    ?int $pagecount,
+    string $image_path,
+    float $timeout,
+  ): ?ContentFormatClassifyResponse {
+    $image_bytes = @file_get_contents($image_path);
+    if ($image_bytes === FALSE || $image_bytes === '') {
+      $this->logger->warning('Title-image format classify: unable to read preview @path.', [
+        '@path' => $image_path,
+      ]);
+      return NULL;
+    }
+
+    $request = new ContentFormatClassifyRequest(
+      title: $title,
+      imageBase64: base64_encode($image_bytes),
+      pagecount: $pagecount,
+    );
+
+    if ($this->ochaAiHelper === NULL) {
+      return NULL;
+    }
+
+    try {
+      return $this->ochaAiHelper->classifyContentFormat($request, $timeout);
+    }
+    catch (OchaAiHelperRequestException $exception) {
+      $this->logger->warning('Title-image format classify request failed: @message', [
+        '@message' => $exception->getMessage(),
+      ]);
+      return NULL;
+    }
+    catch (\Throwable $exception) {
+      $this->logger->warning('Title-image format classify unexpected failure: @message', [
+        '@message' => $exception->getMessage(),
+      ]);
+      return NULL;
+    }
+  }
+
+  /**
+   * Load an image style entity.
+   *
+   * @param string $image_style_id
+   *   Image style ID.
+   *
+   * @return \Drupal\image\ImageStyleInterface|null
+   *   Image style, or NULL if missing.
+   */
+  protected function loadImageStyle(string $image_style_id): ?ImageStyleInterface {
+    if ($image_style_id === '') {
+      return NULL;
+    }
+    $style = $this->entityTypeManager->getStorage('image_style')->load($image_style_id);
+    return $style instanceof ImageStyleInterface ? $style : NULL;
+  }
+
+  /**
+   * Read title-image classify settings from config with defaults.
+   *
+   * @return array{timeout: float, image_style: string}
+   *   Normalized settings.
+   */
+  protected function getTitleImageClassifySettings(): array {
+    $configured = $this->configFactory
+      ->get('reliefweb_ai.settings')
+      ->get('content_format_detection.title_image_classify');
+    if (!is_array($configured)) {
+      $configured = [];
+    }
+
+    $timeout = isset($configured['timeout'])
+      ? (float) $configured['timeout']
+      : ($this->ochaAiHelper?->getDefaultTimeout() ?? 30.0);
+
+    return [
+      'timeout' => max(1.0, $timeout),
+      'image_style' => (string) ($configured['image_style'] ?? 'large'),
+    ];
+  }
+
+  /**
    * Resolve a configured content format term ID after DB verification.
    *
-   * @param string $key
-   *   Key under content_format_detection.term_ids (e.g. un_document).
+   * @param \Drupal\reliefweb_ai\Enum\ContentFormatTermKey $key
+   *   Key under content_format_detection.term_ids.
    *
    * @return int|null
    *   Verified term ID, or NULL when missing from config or taxonomy.
    */
-  protected function getContentFormatTermId(string $key): ?int {
+  protected function getContentFormatTermId(ContentFormatTermKey $key): ?int {
     $verified = $this->getVerifiedContentFormatTermIds();
-    return $verified[$key] ?? NULL;
+    return $verified[$key->value] ?? NULL;
   }
 
   /**
@@ -202,22 +507,35 @@ class ReportContentFormatDetector {
       ->get('reliefweb_ai.settings')
       ->get('content_format_detection.term_ids');
     if (!is_array($configured) || $configured === []) {
+      $this->logger->warning('content_format_detection.term_ids is empty.');
       return $this->verifiedContentFormatTermIds = [];
     }
 
     $existing = $this->getContentFormatTermIdSet();
     $verified = [];
+    $dropped = [];
     foreach ($configured as $key => $tid) {
       if (!is_string($key) || $key === '') {
         continue;
       }
       if (!is_int($tid) && !(is_string($tid) && ctype_digit($tid))) {
+        $dropped[] = $key;
         continue;
       }
       $tid = (int) $tid;
       if ($tid > 0 && isset($existing[$tid])) {
         $verified[$key] = $tid;
       }
+      else {
+        $dropped[] = $key;
+      }
+    }
+
+    if ($dropped !== [] && !$this->loggedMissingTermIds) {
+      $this->loggedMissingTermIds = TRUE;
+      $this->logger->warning('Content format term IDs missing from taxonomy: @keys.', [
+        '@keys' => implode(', ', $dropped),
+      ]);
     }
 
     return $this->verifiedContentFormatTermIds = $verified;
@@ -258,6 +576,18 @@ class ReportContentFormatDetector {
     );
 
     return $set;
+  }
+
+  /**
+   * Record a miss detail for the current resolve cascade (first wins).
+   *
+   * @param string $detail
+   *   Short reason shown in simulation notes.
+   */
+  private function setMissDetail(string $detail): void {
+    if ($this->cascadeMissDetail === NULL || $this->cascadeMissDetail === '') {
+      $this->cascadeMissDetail = $detail;
+    }
   }
 
 }

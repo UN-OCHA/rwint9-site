@@ -38,6 +38,46 @@ reliefweb_ai.settings:
           type: mapping
           label: 'Content format taxonomy term IDs keyed by logical name.'
           mapping:
+            news_and_press_release:
+              type: integer
+              label: 'Term ID for News and Press Release.'
+            situation_report:
+              type: integer
+              label: 'Term ID for Situation Report.'
+            map:
+              type: integer
+              label: 'Term ID for Map.'
+            infographic:
+              type: integer
+              label: 'Term ID for Infographic.'
+            analysis:
+              type: integer
+              label: 'Term ID for Analysis.'
+            other:
+              type: integer
+              label: 'Term ID for Other.'
+            assessment:
+              type: integer
+              label: 'Term ID for Assessment.'
+            manual_and_guideline:
+              type: integer
+              label: 'Term ID for Manual and Guideline.'
+            appeal:
+              type: integer
+              label: 'Term ID for Appeal.'
             un_document:
               type: integer
-              label: 'Term ID for the UN Document content format.'
+              label: 'Term ID for UN Document.'
+            evaluation_and_lessons_learned:
+              type: integer
+              label: 'Term ID for Evaluation and Lessons Learned.'
+        title_image_classify:
+          type: mapping
+          label: 'Title-image fusion classifier (ocha_ai_helper) settings.'
+          mapping:
+            timeout:
+              type: integer
+              label: 'HTTP timeout in seconds (defaults to reliefweb_ocha_ai_helper.settings timeout).'
+            image_style:
+              type: string
+              label: 'Image style machine name for the preview derivative sent to the classifier.'

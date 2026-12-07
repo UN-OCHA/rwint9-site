@@ -233,11 +233,17 @@ class ContentEntityClassifierDecoratorTest extends UnitTestCase {
       ->with($simulated)
       ->willReturn($language_outcome);
 
+    $format_miss = new ReportContentFormatDetectionResult(
+      termId: NULL,
+      source: ContentFormatDetectionSource::None,
+      detail: 'no preview',
+    );
+
     $format_detector = $this->createMock(ReportContentFormatDetector::class);
     $format_detector->expects($this->once())
       ->method('resolveContentFormat')
       ->with($simulated)
-      ->willReturn(NULL);
+      ->willReturn($format_miss);
 
     $store = $this->createMock(ReportAttachmentTextStore::class);
     $store->expects($this->once())
@@ -254,7 +260,7 @@ class ContentEntityClassifierDecoratorTest extends UnitTestCase {
     $result = $decorator->simulateClassification($entity);
 
     $this->assertTrue($result['success']);
-    $this->assertNull($result['content_format_detection']);
+    $this->assertSame($format_miss, $result['content_format_detection']);
     $this->assertSame($language_outcome, $result['language_detection']);
     $this->assertSame(8, $format_field->target_id);
     $this->assertSame(269, $language_field->target_id);

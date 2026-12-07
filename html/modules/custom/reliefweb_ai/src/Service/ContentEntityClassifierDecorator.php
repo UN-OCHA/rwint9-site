@@ -57,7 +57,7 @@ final class ContentEntityClassifierDecorator implements ContentEntityClassifierI
       if ($simulated->hasField('field_content_format')) {
         // Override only on heuristic hit; keep the classifier value on miss.
         $format_outcome = $this->reportContentFormatDetector->resolveContentFormat($simulated);
-        if ($format_outcome !== NULL) {
+        if ($format_outcome->shouldApply()) {
           $simulated->set('field_content_format', $format_outcome->termId);
         }
         $result['content_format_detection'] = $format_outcome;

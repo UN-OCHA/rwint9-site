@@ -15,18 +15,34 @@ final readonly class ReportContentFormatDetectionResult {
   /**
    * Constructs a ReportContentFormatDetectionResult.
    *
-   * @param int|string $termId
-   *   Content format taxonomy term ID to apply.
+   * @param int|string|null $termId
+   *   Content format taxonomy term ID to apply, or NULL when not applying.
    * @param \Drupal\reliefweb_ai\Enum\ContentFormatDetectionSource $source
    *   How the format was resolved.
    * @param string|null $matchedSymbol
    *   Matched UN document symbol when source is UnSymbol.
+   * @param string|null $detail
+   *   Optional detail for messaging (e.g. title-image classifier label or miss
+   *   reason).
    */
   public function __construct(
-    public int|string $termId,
+    public int|string|null $termId,
     public ContentFormatDetectionSource $source,
     public ?string $matchedSymbol = NULL,
+    public ?string $detail = NULL,
   ) {}
+
+  /**
+   * Whether this outcome should override the classifier content format.
+   *
+   * @return bool
+   *   TRUE when a heuristic hit produced a term ID to apply.
+   */
+  public function shouldApply(): bool {
+    return $this->source !== ContentFormatDetectionSource::None
+      && $this->termId !== NULL
+      && $this->termId !== '';
+  }
 
   /**
    * Build a short note for the simulation comparison UI.
@@ -35,7 +51,7 @@ final readonly class ReportContentFormatDetectionResult {
    *   Inline note shown next to the simulated content format value.
    */
   public function formatSimulationNote(): TranslatableMarkup {
-    return $this->source->simulationNote($this->matchedSymbol);
+    return $this->source->simulationNote($this->matchedSymbol, $this->detail);
   }
 
   /**
@@ -45,7 +61,7 @@ final readonly class ReportContentFormatDetectionResult {
    *   Plain English revision-log clause ending with a period.
    */
   public function formatRevisionLogMessage(): string {
-    return $this->source->revisionLogMessage($this->matchedSymbol);
+    return $this->source->revisionLogMessage($this->matchedSymbol, $this->detail);
   }
 
 }

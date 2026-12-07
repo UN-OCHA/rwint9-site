@@ -14,8 +14,6 @@ final class ContentEmbeddingsSettings {
   /**
    * Constructs ContentEmbeddingsSettings.
    *
-   * @param string $embedEndpoint
-   *   AI helper POST /text/deduplicate/embed URL.
    * @param int $dimensions
    *   Embedding vector dimensions.
    * @param float $defaultTimeout
@@ -24,7 +22,6 @@ final class ContentEmbeddingsSettings {
    *   Sources keyed by entity type, then bundle.
    */
   public function __construct(
-    public readonly string $embedEndpoint,
     public readonly int $dimensions,
     public readonly float $defaultTimeout,
     public readonly array $sources,
@@ -83,7 +80,6 @@ final class ContentEmbeddingsSettings {
     }
 
     return new self(
-      embedEndpoint: trim((string) ($config['embed_endpoint'] ?? $defaults['embed_endpoint'])),
       dimensions: max(1, (int) ($config['dimensions'] ?? $defaults['dimensions'])),
       defaultTimeout: max(1.0, (float) ($config['default_timeout'] ?? $defaults['default_timeout'])),
       sources: $sources,
@@ -98,7 +94,6 @@ final class ContentEmbeddingsSettings {
    */
   public static function defaultConfig(): array {
     return [
-      'embed_endpoint' => 'http://ocha-ai-helper/text/deduplicate/embed',
       'dimensions' => EmbeddingsStorageInterface::DEFAULT_DIMENSIONS,
       'default_timeout' => 60.0,
       'sources' => [
@@ -127,7 +122,6 @@ final class ContentEmbeddingsSettings {
       }
     }
     return [
-      'embed_endpoint' => $this->embedEndpoint,
       'dimensions' => $this->dimensions,
       'default_timeout' => $this->defaultTimeout,
       'sources' => $sources,

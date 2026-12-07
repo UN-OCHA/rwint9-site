@@ -16,6 +16,8 @@ use Drupal\reliefweb_files\Plugin\Field\FieldType\ReliefWebFile;
 use Drupal\reliefweb_revisions\EntityRevisionedInterface;
 use Drupal\reliefweb_utility\Helpers\LanguageDetectionHelper;
 use Nitotm\Eld\LanguageResult;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
 
 /**
  * Detects and sets report language from document text after classification.
@@ -28,6 +30,11 @@ class ReportLanguageDetector {
    * @var callable(string): string|null
    */
   protected $languageDetector;
+
+  /**
+   * Logger channel.
+   */
+  protected readonly LoggerInterface $logger;
 
   /**
    * Cached language term IDs keyed by lower-case ISO language code.
@@ -50,6 +57,8 @@ class ReportLanguageDetector {
    * @param callable|null $language_detector
    *   Optional callable that returns an ISO 639-1 code (or "und") for a text
    *   sample. When set, non-und results are treated as always reliable (tests).
+   * @param \Psr\Log\LoggerInterface|null $logger
+   *   Logger channel; NullLogger when omitted (tests).
    */
   public function __construct(
     protected readonly ConfigFactoryInterface $configFactory,
@@ -57,8 +66,10 @@ class ReportLanguageDetector {
     protected readonly Connection $database,
     protected readonly ReportAttachmentTextStore $attachmentTextStore,
     ?callable $language_detector = NULL,
+    ?LoggerInterface $logger = NULL,
   ) {
     $this->languageDetector = $language_detector;
+    $this->logger = $logger ?? new NullLogger();
   }
 
   /**
@@ -142,6 +153,7 @@ class ReportLanguageDetector {
 
     $settings = $this->configFactory->get('reliefweb_ai.settings')->get('language_detection');
     if (empty($settings)) {
+      $this->logger->warning('language_detection settings missing; skipping language resolution.');
       return NULL;
     }
 
@@ -399,6 +411,9 @@ class ReportLanguageDetector {
     $languages = $this->getLanguageTermIdsByCode();
 
     if ($source === LanguageDetectionSource::DefaultNone) {
+      if (!isset($languages['ot'])) {
+        $this->logger->warning('Language term "Other" (ot) missing; cannot default language.');
+      }
       return new ReportLanguageDetectionResult(
         termId: $languages['ot'] ?? NULL,
         code: isset($languages['ot']) ? 'ot' : NULL,
@@ -416,6 +431,14 @@ class ReportLanguageDetector {
         detectedCode: $detected_code,
         sampleSource: $sample_source,
       );
+    }
+
+    $this->logger->notice('Language code @code not mapped to taxonomy; defaulting to Other.', [
+      '@code' => $detected_code ?? $language,
+    ]);
+
+    if (!isset($languages['ot'])) {
+      $this->logger->warning('Language term "Other" (ot) missing; cannot default language.');
     }
 
     return new ReportLanguageDetectionResult(

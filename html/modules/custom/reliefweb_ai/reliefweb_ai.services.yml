@@ -12,9 +12,15 @@ services:
       - '@module_handler'
       - '@database'
       - '@reliefweb_ai.report_attachment_text_store'
+      - null
+      - '@logger.channel.reliefweb_ai'
 
   Drupal\reliefweb_ai\Service\ReportLanguageDetector:
     alias: reliefweb_ai.report_language_detector
+
+  logger.channel.reliefweb_ai:
+    parent: logger.channel_base
+    arguments: ['reliefweb_ai']
 
   reliefweb_ai.report_content_format_detector:
     class: Drupal\reliefweb_ai\Service\ReportContentFormatDetector
@@ -23,6 +29,10 @@ services:
       - '@config.factory'
       - '@database'
       - '@cache.data'
+      - '@entity_type.manager'
+      - '@file_system'
+      - '@logger.channel.reliefweb_ai'
+      - '@?reliefweb_ocha_ai_helper.client'
 
   Drupal\reliefweb_ai\Service\ReportContentFormatDetector:
     alias: reliefweb_ai.report_content_format_detector
