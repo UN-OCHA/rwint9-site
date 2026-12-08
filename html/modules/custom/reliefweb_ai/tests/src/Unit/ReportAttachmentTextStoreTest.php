@@ -22,14 +22,16 @@ class ReportAttachmentTextStoreTest extends UnitTestCase {
    * Second request for the same range uses the cached extract.
    */
   public function testGetSpansCachesSameRange(): void {
-    $page = [[
-      'text' => 'A/HRC/60/22',
-      'x' => 1.0,
-      'y' => 1.0,
-      'w' => 10.0,
-      'h' => 10.0,
-      'size' => 10.0,
-    ]];
+    $page = [
+      [
+        'text' => 'A/HRC/60/22',
+        'x' => 1.0,
+        'y' => 1.0,
+        'w' => 10.0,
+        'h' => 10.0,
+        'size' => 10.0,
+      ],
+    ];
 
     $store = new class([$page]) extends ReportAttachmentTextStore {
 

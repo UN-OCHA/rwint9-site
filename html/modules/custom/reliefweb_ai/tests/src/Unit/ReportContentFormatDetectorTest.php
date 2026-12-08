@@ -79,14 +79,16 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
    * Attachment header symbols produce a UN Document result.
    */
   public function testDetectUnDocumentFromAttachment(): void {
-    $spans = [[
-      'text' => 'A/HRC/60/22',
-      'x' => 400.0,
-      'y' => 40.0,
-      'w' => 100.0,
-      'h' => 12.0,
-      'size' => 12.0,
-    ]];
+    $spans = [
+      [
+        'text' => 'A/HRC/60/22',
+        'x' => 400.0,
+        'y' => 40.0,
+        'w' => 100.0,
+        'h' => 12.0,
+        'size' => 12.0,
+      ],
+    ];
 
     $item = $this->createMock(ReliefWebFile::class);
 
