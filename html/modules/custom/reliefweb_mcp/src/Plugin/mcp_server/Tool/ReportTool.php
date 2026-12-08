@@ -15,7 +15,9 @@ use Mcp\Server\ClientGateway;
 #[Tool(
   id: 'reliefweb_reports',
   label: new TranslatableMarkup('ReliefWeb Reports'),
-  description: new TranslatableMarkup('Provides information about ReliefWeb reports.'),
+  description: new TranslatableMarkup('Provides information about ReliefWeb reports.
+    Use the publication_date to filter reports by date range.
+    Results are sorted by relevance and date.'),
   inputSchema: [
     'type' => 'object',
     'properties' => [
@@ -158,6 +160,7 @@ final class ReportTool extends BaseTool {
       $payload['filter']['operator'] = 'AND';
     }
 
+    // Build all filters.
     if ($primary_country !== '') {
       $country_term = $this->getTerm($primary_country, 'country', 'field_iso3');
       if (!$country_term) {
@@ -171,23 +174,21 @@ final class ReportTool extends BaseTool {
       $payload['filter']['conditions'][] = [
         'field' => 'primary_country.id',
         'value' => $country_term->id(),
-        'operator' => 'EQ',
       ];
     }
 
+    // Fetch and process reports from the API.
     $data = $this->apiClient->request('reports', $payload, request_id: 'mcp.report');
     $reports = RiverServiceBase::getRiverData('report', $data);
-
     $output = [];
+
     if (!empty($reports)) {
       foreach ($reports as $report) {
         $output[] = [
-          'id' => (string) $report->id(),
-          'name' => $report->label(),
-          'created' => date('c', (int) $report->get('created')->value ?? 0),
-          'body' => $report->get('body')->value ?? '',
-          'url' => $report->toUrl('canonical', ['absolute' => TRUE])->toString(),
-          'primary_country' => $report->get('field_primary_country')->entity?->get('field_iso3')->value ?? '',
+          'id' => (string) $report['id'],
+          'title' => $report['title'] ?? '',
+          'summary' => $report['summary'] ?? '',
+          'url' => $report['url'] ?? '',
         ];
       }
     }
