@@ -13,10 +13,12 @@ use Drupal\Core\Database\StatementInterface;
 use Drupal\Core\Entity\ContentEntityInterface;
 use Drupal\Core\Entity\EntityTypeManagerInterface;
 use Drupal\Core\File\FileSystemInterface;
+use Drupal\reliefweb_ai\Dto\SourceFormatHistoryResult;
 use Drupal\reliefweb_ai\Enum\ContentFormatDetectionSource;
 use Drupal\reliefweb_ai\Enum\ContentFormatTermKey;
 use Drupal\reliefweb_ai\Service\ReportAttachmentTextStore;
 use Drupal\reliefweb_ai\Service\ReportContentFormatDetector;
+use Drupal\reliefweb_ai\Service\ReportSourceFormatHistory;
 use Drupal\reliefweb_files\Plugin\Field\FieldType\ReliefWebFile;
 use Drupal\reliefweb_ocha_ai_helper\Dto\ContentFormatClassifyResponse;
 use Drupal\reliefweb_ocha_ai_helper\Service\OchaAiHelperClient;
@@ -51,6 +53,26 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
     $this->assertSame(11, $outcome->termId);
     $this->assertSame(ContentFormatDetectionSource::UnSymbol, $outcome->source);
     $this->assertSame('A/HRC/60/CRP.7', $outcome->matchedSymbol);
+  }
+
+  /**
+   * UN symbol beats a matching title keyword.
+   */
+  public function testUnSymbolBeatsTitleKeyword(): void {
+    $store = $this->createMock(ReportAttachmentTextStore::class);
+    $store->expects($this->never())->method('getSpans');
+
+    $entity = $this->createMock(ContentEntityInterface::class);
+    $entity->method('label')->willReturn('S/2025/1 Situation Report');
+    $entity->method('hasField')->willReturn(TRUE);
+    $entity->method('get')->willReturn($this->emptyFileField());
+
+    $detector = $this->buildDetector($store);
+    $outcome = $detector->resolveContentFormat($entity);
+
+    $this->assertSame(ContentFormatDetectionSource::UnSymbol, $outcome->source);
+    $this->assertSame(11, $outcome->termId);
+    $this->assertSame('S/2025/1', $outcome->matchedSymbol);
   }
 
   /**
@@ -112,31 +134,282 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
   }
 
   /**
-   * Miss leaves content format unchanged.
+   * No-file keyword match sets Situation Report.
+   */
+  public function testNoFileTitleKeywordSituationReport(): void {
+    $store = $this->createMock(ReportAttachmentTextStore::class);
+    $entity = $this->entityWithFields(
+      'Yemen Situation Report No. 4',
+      file_field: $this->emptyFileField(),
+    );
+
+    $detector = $this->buildDetector($store);
+    $outcome = $detector->resolveContentFormat($entity);
+
+    $this->assertSame(ContentFormatDetectionSource::TitleKeyword, $outcome->source);
+    $this->assertSame(10, $outcome->termId);
+    $this->assertSame('situation report', $outcome->detail);
+  }
+
+  /**
+   * No-file keyword match sets Analysis for key messages.
+   */
+  public function testNoFileTitleKeywordAnalysis(): void {
+    $store = $this->createMock(ReportAttachmentTextStore::class);
+    $entity = $this->entityWithFields(
+      'Cluster Key Messages — March',
+      file_field: $this->emptyFileField(),
+    );
+
+    $detector = $this->buildDetector($store);
+    $outcome = $detector->resolveContentFormat($entity);
+
+    $this->assertSame(ContentFormatDetectionSource::TitleKeyword, $outcome->source);
+    $this->assertSame(3, $outcome->termId);
+    $this->assertSame('key messages', $outcome->detail);
+  }
+
+  /**
+   * No-file keyword match sets Other for meeting minutes.
+   */
+  public function testNoFileTitleKeywordOther(): void {
+    $store = $this->createMock(ReportAttachmentTextStore::class);
+    $entity = $this->entityWithFields(
+      'HCT Meeting Minutes 12 Jan',
+      file_field: $this->emptyFileField(),
+    );
+
+    $detector = $this->buildDetector($store);
+    $outcome = $detector->resolveContentFormat($entity);
+
+    $this->assertSame(ContentFormatDetectionSource::TitleKeyword, $outcome->source);
+    $this->assertSame(9, $outcome->termId);
+    $this->assertSame('meeting minutes', $outcome->detail);
+  }
+
+  /**
+   * No-file without keyword defaults to News and Press Release.
+   */
+  public function testNoFileDefaultNews(): void {
+    $store = $this->createMock(ReportAttachmentTextStore::class);
+    $entity = $this->entityWithFields(
+      'Agency press briefing on access',
+      file_field: $this->emptyFileField(),
+    );
+
+    $detector = $this->buildDetector($store);
+    $outcome = $detector->resolveContentFormat($entity);
+
+    $this->assertSame(ContentFormatDetectionSource::NoFileDefault, $outcome->source);
+    $this->assertSame(8, $outcome->termId);
+    $note = $outcome->formatSimulationNote();
+    $this->assertSame('(source: @label)', $note->getUntranslatedString());
+    $this->assertSame('No File Default', $note->getArguments()['@label']);
+    $this->assertSame(
+      'Content format set to News and Press Release (source: No File Default).',
+      $outcome->formatRevisionLogMessage(),
+    );
+  }
+
+  /**
+   * With-file keyword skips title-image classify.
+   */
+  public function testWithFileTitleKeywordSkipsTitleImage(): void {
+    $item = $this->createMock(ReliefWebFile::class);
+    $item->expects($this->never())->method('canHaveGeneratedPreview');
+
+    $store = $this->createMock(ReportAttachmentTextStore::class);
+    $store->method('getSpans')->willReturn([]);
+
+    $entity = $this->entityWithFields(
+      'Syria Situation Report No. 12',
+      file_field: $this->fileField([$item]),
+    );
+
+    $detector = $this->buildTitleImageStubDetector(
+      $store,
+      classify_result: ['label' => 'Map', 'prob' => 0.99],
+      preview_path: '/tmp/preview-large.png',
+    );
+    $outcome = $detector->resolveContentFormat($entity);
+
+    $this->assertSame(ContentFormatDetectionSource::TitleKeyword, $outcome->source);
+    $this->assertSame(10, $outcome->termId);
+  }
+
+  /**
+   * With-file no keyword reaches title-image classify.
+   */
+  public function testWithFileNoKeywordCallsTitleImage(): void {
+    $item = $this->createMock(ReliefWebFile::class);
+    $item->method('canHaveGeneratedPreview')->willReturn(TRUE);
+    $item->method('hasPageCount')->willReturn(TRUE);
+    $item->method('getPageCount')->willReturn(1);
+
+    $store = $this->createMock(ReportAttachmentTextStore::class);
+    $store->method('getSpans')->willReturn([]);
+
+    $entity = $this->entityWithFields(
+      'Flood extent map',
+      file_field: $this->fileField([$item]),
+    );
+
+    $detector = $this->buildTitleImageStubDetector(
+      $store,
+      classify_result: ['label' => 'Map', 'prob' => 0.95],
+      preview_path: '/tmp/preview-large.png',
+    );
+    $outcome = $detector->resolveContentFormat($entity);
+
+    $this->assertSame(ContentFormatDetectionSource::TitleImage, $outcome->source);
+    $this->assertSame(12, $outcome->termId);
+  }
+
+  /**
+   * Helper outage preserves the classifier (no Other default).
+   */
+  public function testHelperOutagePreservesClassifier(): void {
+    $item = $this->createMock(ReliefWebFile::class);
+    $item->method('canHaveGeneratedPreview')->willReturn(TRUE);
+
+    $store = $this->createMock(ReportAttachmentTextStore::class);
+    $store->method('getSpans')->willReturn([]);
+
+    $entity = $this->entityWithFields(
+      'Attachment needing classify',
+      file_field: $this->fileField([$item]),
+      source_field: $this->sourceField(42),
+    );
+
+    $history = $this->createMock(ReportSourceFormatHistory::class);
+    $history->expects($this->never())->method('getDominantFormat');
+
+    $detector = $this->buildTitleImageStubDetector(
+      $store,
+      classify_result: NULL,
+      preview_path: '/tmp/preview-large.png',
+      helper_available: FALSE,
+      source_history: $history,
+    );
+    $outcome = $detector->resolveContentFormat($entity);
+
+    $this->assertFalse($outcome->shouldApply());
+    $this->assertSame(ContentFormatDetectionSource::None, $outcome->source);
+    $this->assertSame('helper outage', $outcome->detail);
+  }
+
+  /**
+   * Classify request exception preserves the classifier.
+   */
+  public function testHelperRequestExceptionPreservesClassifier(): void {
+    $item = $this->createMock(ReliefWebFile::class);
+    $item->method('canHaveGeneratedPreview')->willReturn(TRUE);
+    $item->method('hasPageCount')->willReturn(TRUE);
+    $item->method('getPageCount')->willReturn(1);
+
+    $store = $this->createMock(ReportAttachmentTextStore::class);
+    $store->method('getSpans')->willReturn([]);
+
+    $entity = $this->entityWithFields(
+      'Attachment with helper error',
+      file_field: $this->fileField([$item]),
+    );
+
+    $history = $this->createMock(ReportSourceFormatHistory::class);
+    $history->expects($this->never())->method('getDominantFormat');
+
+    $detector = $this->buildTitleImageStubDetector(
+      $store,
+      classify_result: NULL,
+      preview_path: '/tmp/preview-large.png',
+      throw_classify_exception: TRUE,
+      source_history: $history,
+    );
+    $outcome = $detector->resolveContentFormat($entity);
+
+    $this->assertFalse($outcome->shouldApply());
+    $this->assertSame(ContentFormatDetectionSource::None, $outcome->source);
+    $this->assertSame('helper outage', $outcome->detail);
+  }
+
+  /**
+   * Title-image soft miss falls through to source history.
+   */
+  public function testTitleImageSoftMissUsesSourceHistory(): void {
+    $item = $this->createMock(ReliefWebFile::class);
+    $item->method('canHaveGeneratedPreview')->willReturn(TRUE);
+
+    $store = $this->createMock(ReportAttachmentTextStore::class);
+    $store->method('getSpans')->willReturn([]);
+
+    $entity = $this->entityWithFields(
+      'Attachment without preview',
+      file_field: $this->fileField([$item]),
+      source_field: $this->sourceField(42),
+    );
+
+    $history = $this->createMock(ReportSourceFormatHistory::class);
+    $history->expects($this->once())
+      ->method('getDominantFormat')
+      ->with(42, $this->anything())
+      ->willReturn(new SourceFormatHistoryResult(
+        ContentFormatTermKey::Assessment,
+        0.8,
+        10,
+      ));
+
+    $detector = $this->buildTitleImageStubDetector(
+      $store,
+      classify_result: ['label' => 'Map', 'prob' => 0.99],
+      preview_path: NULL,
+      source_history: $history,
+    );
+    $outcome = $detector->resolveContentFormat($entity);
+
+    $this->assertSame(ContentFormatDetectionSource::SourceHistory, $outcome->source);
+    $this->assertSame(5, $outcome->termId);
+    $this->assertSame('assessment 80% n=10', $outcome->detail);
+  }
+
+  /**
+   * Title-image soft miss without history defaults to Other.
+   */
+  public function testTitleImageSoftMissDefaultsToOther(): void {
+    $item = $this->createMock(ReliefWebFile::class);
+    $item->method('canHaveGeneratedPreview')->willReturn(TRUE);
+
+    $store = $this->createMock(ReportAttachmentTextStore::class);
+    $store->method('getSpans')->willReturn([]);
+
+    $entity = $this->entityWithFields(
+      'Attachment without preview',
+      file_field: $this->fileField([$item]),
+    );
+
+    $detector = $this->buildTitleImageStubDetector(
+      $store,
+      classify_result: ['label' => 'Map', 'prob' => 0.99],
+      preview_path: NULL,
+    );
+    $outcome = $detector->resolveContentFormat($entity);
+
+    $this->assertSame(ContentFormatDetectionSource::OtherDefault, $outcome->source);
+    $this->assertSame(9, $outcome->termId);
+    $this->assertSame(
+      'Content format set to Other (source: Other Default).',
+      $outcome->formatRevisionLogMessage(),
+    );
+  }
+
+  /**
+   * Miss leaves content format unchanged when already News (no-file default).
    */
   public function testUpdateContentFormatMissLeavesField(): void {
     $store = $this->createMock(ReportAttachmentTextStore::class);
     $store->method('getSpans')->willReturn([]);
 
     $format_field = $this->contentFormatField(8);
-
-    $file_field = new class() implements \IteratorAggregate {
-
-      /**
-       * {@inheritdoc}
-       */
-      public function isEmpty(): bool {
-        return TRUE;
-      }
-
-      /**
-       * {@inheritdoc}
-       */
-      public function getIterator(): \Traversable {
-        return new \ArrayIterator([]);
-      }
-
-    };
+    $file_field = $this->emptyFileField();
 
     $entity = $this->createMock(ContentEntityInterface::class);
     $entity->method('label')->willReturn('News release with no UN symbol');
@@ -204,7 +477,7 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
   }
 
   /**
-   * Missing/invalid configured term ID skips UN Document detection.
+   * Missing UN Document term falls through to no-file News default.
    */
   public function testDetectUnDocumentSkipsWhenTermMissingFromDatabase(): void {
     $store = $this->createMock(ReportAttachmentTextStore::class);
@@ -212,14 +485,14 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
 
     $entity = $this->createMock(ContentEntityInterface::class);
     $entity->method('label')->willReturn('Paths to justice (A/HRC/60/CRP.7)');
-    // No file field → title-image branch also skips after UN term lookup fails.
     $entity->method('hasField')->willReturn(FALSE);
     $entity->expects($this->never())->method('set');
 
     $detector = $this->buildDetector($store, un_document_term_id: 11, term_exists: FALSE);
     $outcome = $detector->resolveContentFormat($entity);
-    $this->assertFalse($outcome->shouldApply());
-    $this->assertSame(ContentFormatDetectionSource::None, $outcome->source);
+    $this->assertTrue($outcome->shouldApply());
+    $this->assertSame(ContentFormatDetectionSource::NoFileDefault, $outcome->source);
+    $this->assertSame(8, $outcome->termId);
   }
 
   /**
@@ -233,7 +506,7 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
     $entity->method('label')->willReturn('Doc S/2025/706');
     $entity->method('hasField')->willReturn(TRUE);
 
-    $detector = $this->buildDetector($store, un_document_term_id: 99, existing_tids: [99, 12, 12570]);
+    $detector = $this->buildDetector($store, un_document_term_id: 99, existing_tids: [99, 12, 12570, 8, 10, 3, 9, 5]);
     $outcome = $detector->resolveContentFormat($entity);
 
     $this->assertNotNull($outcome);
@@ -253,8 +526,12 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
     $detector = $this->buildDetector($store);
     $outcome = $detector->resolveContentFormat($entity);
     $this->assertNotNull($outcome);
+    $note = $outcome->formatSimulationNote();
+    $this->assertSame('(source: @label — @detail)', $note->getUntranslatedString());
+    $this->assertSame('UN Symbol', $note->getArguments()['@label']);
+    $this->assertSame('S/2025/706', $note->getArguments()['@detail']);
     $this->assertSame(
-      'Content format set to UN Document (symbol S/2025/706).',
+      'Content format set to UN Document (source: UN Symbol — S/2025/706).',
       $outcome->formatRevisionLogMessage(),
     );
   }
@@ -290,15 +567,12 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
     $item->method('hasPageCount')->willReturn(TRUE);
     $item->method('getPageCount')->willReturn(1);
 
-    $file_field = $this->fileField([$item]);
     $store = $this->createMock(ReportAttachmentTextStore::class);
     $store->method('getSpans')->willReturn([]);
 
-    $entity = $this->createMock(ContentEntityInterface::class);
-    $entity->method('label')->willReturn('Flood extent map');
-    $entity->method('hasField')->willReturn(TRUE);
-    $entity->method('get')->willReturnCallback(
-      static fn(string $name) => $name === 'field_file' ? $file_field : NULL,
+    $entity = $this->entityWithFields(
+      'Flood extent map',
+      file_field: $this->fileField([$item]),
     );
 
     $detector = $this->buildTitleImageStubDetector(
@@ -312,8 +586,11 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
     $this->assertSame(ContentFormatDetectionSource::TitleImage, $outcome->source);
     $this->assertSame(12, $outcome->termId);
     $this->assertSame('Map', $outcome->detail);
+    $note = $outcome->formatSimulationNote();
+    $this->assertSame('(source: @label)', $note->getUntranslatedString());
+    $this->assertSame('Title + Preview', $note->getArguments()['@label']);
     $this->assertSame(
-      'Content format set to Map (title-image classify).',
+      'Content format set to Map (source: Title + Preview).',
       $outcome->formatRevisionLogMessage(),
     );
   }
@@ -327,15 +604,12 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
     $item->method('hasPageCount')->willReturn(TRUE);
     $item->method('getPageCount')->willReturn(1);
 
-    $file_field = $this->fileField([$item]);
     $store = $this->createMock(ReportAttachmentTextStore::class);
     $store->method('getSpans')->willReturn([]);
 
-    $entity = $this->createMock(ContentEntityInterface::class);
-    $entity->method('label')->willReturn('Key figures dashboard');
-    $entity->method('hasField')->willReturn(TRUE);
-    $entity->method('get')->willReturnCallback(
-      static fn(string $name) => $name === 'field_file' ? $file_field : NULL,
+    $entity = $this->entityWithFields(
+      'Key figures dashboard',
+      file_field: $this->fileField([$item]),
     );
 
     $detector = $this->buildTitleImageStubDetector(
@@ -359,15 +633,12 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
     $item->method('hasPageCount')->willReturn(TRUE);
     $item->method('getPageCount')->willReturn(4);
 
-    $file_field = $this->fileField([$item]);
     $store = $this->createMock(ReportAttachmentTextStore::class);
     $store->method('getSpans')->willReturn([]);
 
-    $entity = $this->createMock(ContentEntityInterface::class);
-    $entity->method('label')->willReturn('Miscellaneous briefing note');
-    $entity->method('hasField')->willReturn(TRUE);
-    $entity->method('get')->willReturnCallback(
-      static fn(string $name) => $name === 'field_file' ? $file_field : NULL,
+    $entity = $this->entityWithFields(
+      'Miscellaneous briefing note',
+      file_field: $this->fileField([$item]),
     );
 
     $detector = $this->buildTitleImageStubDetector(
@@ -392,15 +663,12 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
     $item->method('hasPageCount')->willReturn(TRUE);
     $item->method('getPageCount')->willReturn(8);
 
-    $file_field = $this->fileField([$item]);
     $store = $this->createMock(ReportAttachmentTextStore::class);
     $store->method('getSpans')->willReturn([]);
 
-    $entity = $this->createMock(ContentEntityInterface::class);
-    $entity->method('label')->willReturn('Syria: Situation Report No. 12');
-    $entity->method('hasField')->willReturn(TRUE);
-    $entity->method('get')->willReturnCallback(
-      static fn(string $name) => $name === 'field_file' ? $file_field : NULL,
+    $entity = $this->entityWithFields(
+      'Syria: Situation Report No. 12',
+      file_field: $this->fileField([$item]),
     );
 
     $detector = $this->buildTitleImageStubDetector(
@@ -416,7 +684,7 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
   }
 
   /**
-   * Unknown classifier label does not override format.
+   * Unknown classifier label falls through to Other default.
    */
   public function testDetectTitleImageFormatUnknownLabelFallsThrough(): void {
     $item = $this->createMock(ReliefWebFile::class);
@@ -424,15 +692,12 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
     $item->method('hasPageCount')->willReturn(TRUE);
     $item->method('getPageCount')->willReturn(1);
 
-    $file_field = $this->fileField([$item]);
     $store = $this->createMock(ReportAttachmentTextStore::class);
     $store->method('getSpans')->willReturn([]);
 
-    $entity = $this->createMock(ContentEntityInterface::class);
-    $entity->method('label')->willReturn('Odd label from helper');
-    $entity->method('hasField')->willReturn(TRUE);
-    $entity->method('get')->willReturnCallback(
-      static fn(string $name) => $name === 'field_file' ? $file_field : NULL,
+    $entity = $this->entityWithFields(
+      'Odd label from helper',
+      file_field: $this->fileField([$item]),
     );
 
     $detector = $this->buildTitleImageStubDetector(
@@ -441,9 +706,9 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
       preview_path: '/tmp/preview-large.png',
     );
     $outcome = $detector->resolveContentFormat($entity);
-    $this->assertFalse($outcome->shouldApply());
-    $this->assertSame(ContentFormatDetectionSource::None, $outcome->source);
-    $this->assertSame('unknown label: Not A Real Format', $outcome->detail);
+    $this->assertTrue($outcome->shouldApply());
+    $this->assertSame(ContentFormatDetectionSource::OtherDefault, $outcome->source);
+    $this->assertSame(9, $outcome->termId);
   }
 
   /**
@@ -455,15 +720,12 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
     $item->method('hasPageCount')->willReturn(TRUE);
     $item->method('getPageCount')->willReturn(1);
 
-    $file_field = $this->fileField([$item]);
     $store = $this->createMock(ReportAttachmentTextStore::class);
     $store->method('getSpans')->willReturn([]);
 
-    $entity = $this->createMock(ContentEntityInterface::class);
-    $entity->method('label')->willReturn('Maybe a map');
-    $entity->method('hasField')->willReturn(TRUE);
-    $entity->method('get')->willReturnCallback(
-      static fn(string $name) => $name === 'field_file' ? $file_field : NULL,
+    $entity = $this->entityWithFields(
+      'Maybe a map',
+      file_field: $this->fileField([$item]),
     );
 
     $detector = $this->buildTitleImageStubDetector(
@@ -479,21 +741,18 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
   }
 
   /**
-   * Failed preview/classify leaves format unresolved.
+   * Failed preview falls through to Other when history has no dominant format.
    */
   public function testDetectTitleImageFormatMissingPreviewFallsThrough(): void {
     $item = $this->createMock(ReliefWebFile::class);
     $item->method('canHaveGeneratedPreview')->willReturn(TRUE);
 
-    $file_field = $this->fileField([$item]);
     $store = $this->createMock(ReportAttachmentTextStore::class);
     $store->method('getSpans')->willReturn([]);
 
-    $entity = $this->createMock(ContentEntityInterface::class);
-    $entity->method('label')->willReturn('Attachment without preview');
-    $entity->method('hasField')->willReturn(TRUE);
-    $entity->method('get')->willReturnCallback(
-      static fn(string $name) => $name === 'field_file' ? $file_field : NULL,
+    $entity = $this->entityWithFields(
+      'Attachment without preview',
+      file_field: $this->fileField([$item]),
     );
 
     $detector = $this->buildTitleImageStubDetector(
@@ -502,9 +761,9 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
       preview_path: NULL,
     );
     $outcome = $detector->resolveContentFormat($entity);
-    $this->assertFalse($outcome->shouldApply());
-    $this->assertSame(ContentFormatDetectionSource::None, $outcome->source);
-    $this->assertSame('no preview', $outcome->detail);
+    $this->assertTrue($outcome->shouldApply());
+    $this->assertSame(ContentFormatDetectionSource::OtherDefault, $outcome->source);
+    $this->assertSame(9, $outcome->termId);
   }
 
   /**
@@ -553,6 +812,12 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
    *   Whether to include the UN Document tid in the existing set.
    * @param list<int>|null $existing_tids
    *   Explicit existing tids.
+   * @param bool $helper_available
+   *   Whether to inject an ocha_ai_helper client.
+   * @param bool $throw_classify_exception
+   *   Whether callTitleImageClassify should throw a request exception.
+   * @param \Drupal\reliefweb_ai\Service\ReportSourceFormatHistory|null $source_history
+   *   Optional history mock; defaults to no dominant format.
    *
    * @return \Drupal\reliefweb_ai\Service\ReportContentFormatDetector
    *   Detector under test.
@@ -564,6 +829,9 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
     int $un_document_term_id = 11,
     bool $term_exists = TRUE,
     ?array $existing_tids = NULL,
+    bool $helper_available = TRUE,
+    bool $throw_classify_exception = FALSE,
+    ?ReportSourceFormatHistory $source_history = NULL,
   ): ReportContentFormatDetector {
     $term_ids = [
       ContentFormatTermKey::NewsAndPressRelease->value => 8,
@@ -579,13 +847,42 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
       ContentFormatTermKey::EvaluationAndLessonsLearned->value => 6,
     ];
 
+    $title_keywords = [
+      'no_file' => [
+        ['pattern' => 'situation reports', 'format' => 'situation_report'],
+        ['pattern' => 'situation report', 'format' => 'situation_report'],
+        ['pattern' => 'key messages', 'format' => 'analysis'],
+        ['pattern' => 'key message', 'format' => 'analysis'],
+        ['pattern' => 'meeting minutes', 'format' => 'other'],
+        ['pattern' => 'minutes of the meeting', 'format' => 'other'],
+      ],
+      'with_file' => [
+        ['pattern' => 'situation reports', 'format' => 'situation_report'],
+        ['pattern' => 'situation report', 'format' => 'situation_report'],
+        ['pattern' => 'messages clés', 'format' => 'analysis'],
+        ['pattern' => 'message clé', 'format' => 'analysis'],
+        ['pattern' => 'meeting minutes', 'format' => 'other'],
+        ['pattern' => 'minutes of the meeting', 'format' => 'other'],
+        ['pattern' => 'comptes rendus', 'format' => 'other'],
+        ['pattern' => 'compte rendu', 'format' => 'other'],
+      ],
+    ];
+
     $config = $this->createMock(ImmutableConfig::class);
-    $config->method('get')->willReturnCallback(static function (string $key) use ($term_ids) {
+    $config->method('get')->willReturnCallback(static function (string $key) use ($term_ids, $title_keywords) {
       return match ($key) {
         'content_format_detection.term_ids' => $term_ids,
         'content_format_detection.title_image_classify' => [
           'timeout' => 30,
           'image_style' => 'large',
+        ],
+        'content_format_detection.title_keywords.no_file' => $title_keywords['no_file'],
+        'content_format_detection.title_keywords.with_file' => $title_keywords['with_file'],
+        'content_format_detection.source_history' => [
+          'lookback_years' => 3,
+          'min_sample' => 10,
+          'min_share' => 0.7,
+          'sample' => 'with_file',
         ],
         default => NULL,
       };
@@ -639,11 +936,19 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
 
     $entity_type_manager = $this->createMock(EntityTypeManagerInterface::class);
     $file_system = $this->createMock(FileSystemInterface::class);
-    $ocha_ai_helper = new OchaAiHelperClient(
-      $config_factory,
-      $this->createMock(ClientInterface::class),
-    );
+    $ocha_ai_helper = NULL;
+    if ($helper_available) {
+      $ocha_ai_helper = new OchaAiHelperClient(
+        $config_factory,
+        $this->createMock(ClientInterface::class),
+      );
+    }
     $logger = $this->createMock(LoggerInterface::class);
+
+    if ($source_history === NULL) {
+      $source_history = $this->createMock(ReportSourceFormatHistory::class);
+      $source_history->method('getDominantFormat')->willReturn(NULL);
+    }
 
     $stub_response = NULL;
     if ($classify_result !== NULL) {
@@ -662,10 +967,12 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
       $cache,
       $entity_type_manager,
       $file_system,
+      $source_history,
       $logger,
       $ocha_ai_helper,
       $preview_path,
       $stub_response,
+      $throw_classify_exception,
     ) extends ReportContentFormatDetector {
 
       /**
@@ -678,10 +985,12 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
         CacheBackendInterface $cache,
         EntityTypeManagerInterface $entityTypeManager,
         FileSystemInterface $fileSystem,
+        ReportSourceFormatHistory $sourceFormatHistory,
         LoggerInterface $logger,
         ?OchaAiHelperClient $ochaAiHelper,
         private readonly ?string $stubPreviewPath,
         private readonly ?ContentFormatClassifyResponse $stubClassifyResult,
+        private readonly bool $throwClassifyException,
       ) {
         parent::__construct(
           $attachmentTextStore,
@@ -690,6 +999,7 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
           $cache,
           $entityTypeManager,
           $fileSystem,
+          $sourceFormatHistory,
           $logger,
           $ochaAiHelper,
         );
@@ -711,10 +1021,66 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
         string $image_path,
         float $timeout,
       ): ?ContentFormatClassifyResponse {
+        if ($this->throwClassifyException) {
+          $this->markHelperOutage('helper outage');
+          return NULL;
+        }
         return $this->stubClassifyResult;
       }
 
     };
+  }
+
+  /**
+   * Build a content entity mock with optional file/source fields.
+   *
+   * @param string $title
+   *   Entity label.
+   * @param object|null $file_field
+   *   Field list stub for field_file.
+   * @param object|null $source_field
+   *   Field list stub for field_source.
+   *
+   * @return \Drupal\Core\Entity\ContentEntityInterface
+   *   Entity mock.
+   */
+  private function entityWithFields(
+    string $title,
+    ?object $file_field = NULL,
+    ?object $source_field = NULL,
+  ): ContentEntityInterface {
+    $entity = $this->createMock(ContentEntityInterface::class);
+    $entity->method('label')->willReturn($title);
+    $entity->method('hasField')->willReturnCallback(
+      static function (string $name) use ($file_field, $source_field): bool {
+        return match ($name) {
+          'field_file' => $file_field !== NULL,
+          'field_source' => $source_field !== NULL,
+          'field_content_format' => TRUE,
+          default => FALSE,
+        };
+      },
+    );
+    $entity->method('get')->willReturnCallback(
+      static function (string $name) use ($file_field, $source_field) {
+        return match ($name) {
+          'field_file' => $file_field,
+          'field_source' => $source_field,
+          default => NULL,
+        };
+      },
+    );
+    return $entity;
+  }
+
+  /**
+   * Build an empty file field stub.
+   *
+   * @return object
+   *   Empty field list.
+   */
+  private function emptyFileField(): object {
+    return $this->fileField([]);
   }
 
   /**
@@ -749,6 +1115,59 @@ class ReportContentFormatDetectorTest extends UnitTestCase {
        */
       public function getIterator(): \Traversable {
         return new \ArrayIterator($this->items);
+      }
+
+    };
+  }
+
+  /**
+   * Build a source field stub with a single target_id.
+   *
+   * @param int $tid
+   *   Source taxonomy term ID.
+   *
+   * @return object
+   *   Field list stub.
+   */
+  private function sourceField(int $tid): object {
+    return new class($tid) {
+
+      /**
+       * Constructs the source field stub.
+       *
+       * @param int $tid
+       *   Source taxonomy term ID.
+       */
+      public function __construct(private int $tid) {}
+
+      /**
+       * Whether the field is empty.
+       */
+      public function isEmpty(): bool {
+        return FALSE;
+      }
+
+      /**
+       * First field item.
+       */
+      public function first(): object {
+        $tid = $this->tid;
+        return new class($tid) {
+
+          /**
+           * Source term ID.
+           */
+          // phpcs:ignore Drupal.NamingConventions.ValidVariableName.LowerCamelName
+          public mixed $target_id;
+
+          /**
+           * Constructs the item stub.
+           */
+          public function __construct(int $target_id) {
+            $this->target_id = $target_id;
+          }
+
+        };
       }
 
     };

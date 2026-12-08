@@ -22,6 +22,52 @@ content_format_detection:
     appeal: 4
     un_document: 11
     evaluation_and_lessons_learned: 6
+  title_keywords:
+    no_file:
+      - { pattern: 'situation reports', format: situation_report }
+      - { pattern: 'situation report', format: situation_report }
+      - { pattern: 'rapports de situation', format: situation_report }
+      - { pattern: 'rapport de situation', format: situation_report }
+      - { pattern: 'informes de situación', format: situation_report }
+      - { pattern: 'informe de situación', format: situation_report }
+      - { pattern: 'information reports', format: situation_report }
+      - { pattern: 'information report', format: situation_report }
+      - { pattern: 'flash updates', format: situation_report }
+      - { pattern: 'flash update', format: situation_report }
+      - { pattern: 'humanitarian updates', format: situation_report }
+      - { pattern: 'humanitarian update', format: situation_report }
+      - { pattern: 'bulletins humanitaires', format: situation_report }
+      - { pattern: 'bulletin humanitaire', format: situation_report }
+      - { pattern: 'rapports hebdomadaires', format: situation_report }
+      - { pattern: 'rapport hebdomadaire', format: situation_report }
+      - { pattern: 'key messages', format: analysis }
+      - { pattern: 'key message', format: analysis }
+      - { pattern: 'messages clés', format: analysis }
+      - { pattern: 'message clé', format: analysis }
+      - { pattern: 'meeting minutes', format: other }
+      - { pattern: 'minutes of the meeting', format: other }
+    with_file:
+      - { pattern: 'situation reports', format: situation_report }
+      - { pattern: 'situation report', format: situation_report }
+      - { pattern: 'rapports de situation', format: situation_report }
+      - { pattern: 'rapport de situation', format: situation_report }
+      - { pattern: 'informes de situación', format: situation_report }
+      - { pattern: 'informe de situación', format: situation_report }
+      - { pattern: 'bulletins humanitaires', format: situation_report }
+      - { pattern: 'bulletin humanitaire', format: situation_report }
+      - { pattern: 'rapports hebdomadaires', format: situation_report }
+      - { pattern: 'rapport hebdomadaire', format: situation_report }
+      - { pattern: 'messages clés', format: analysis }
+      - { pattern: 'message clé', format: analysis }
+      - { pattern: 'meeting minutes', format: other }
+      - { pattern: 'minutes of the meeting', format: other }
+      - { pattern: 'comptes rendus', format: other }
+      - { pattern: 'compte rendu', format: other }
+  source_history:
+    lookback_years: 3
+    min_sample: 10
+    min_share: 0.7
+    sample: with_file
   title_image_classify:
     timeout: 30
     image_style: large

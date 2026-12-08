@@ -56,10 +56,15 @@ class ReportContentFormatDetector {
   private ?string $cascadeMissDetail = NULL;
 
   /**
+   * When TRUE, keep the classifier format (helper outage escape hatch).
+   */
+  private bool $preserveClassifier = FALSE;
+
+  /**
    * Constructs a ReportContentFormatDetector.
    *
    * @param \Drupal\reliefweb_ai\Service\ReportAttachmentTextStore $attachmentTextStore
-   *   Request-scoped attachment stext cache.
+   *   Request-scoped attachment text cache.
    * @param \Drupal\Core\Config\ConfigFactoryInterface $configFactory
    *   Config factory.
    * @param \Drupal\Core\Database\Connection $database
@@ -70,6 +75,8 @@ class ReportContentFormatDetector {
    *   Entity type manager (image styles).
    * @param \Drupal\Core\File\FileSystemInterface $fileSystem
    *   File system helper for derivative realpaths.
+   * @param \Drupal\reliefweb_ai\Service\ReportSourceFormatHistory $sourceFormatHistory
+   *   Source content-format history helper.
    * @param \Psr\Log\LoggerInterface $logger
    *   Logger channel.
    * @param \Drupal\reliefweb_ocha_ai_helper\Service\OchaAiHelperClient|null $ochaAiHelper
@@ -83,6 +90,7 @@ class ReportContentFormatDetector {
     protected readonly CacheBackendInterface $cache,
     protected readonly EntityTypeManagerInterface $entityTypeManager,
     protected readonly FileSystemInterface $fileSystem,
+    protected readonly ReportSourceFormatHistory $sourceFormatHistory,
     #[Autowire(service: 'logger.channel.reliefweb_ai')]
     protected readonly LoggerInterface $logger,
     protected readonly ?OchaAiHelperClient $ochaAiHelper = NULL,
@@ -136,8 +144,8 @@ class ReportContentFormatDetector {
   /**
    * Resolve content format via the heuristic cascade.
    *
-   * Always returns an outcome: heuristic hits apply a term; misses use source
-   * None so simulation can show why the classifier value was kept.
+   * Order: UN symbol → title keywords → no-file News → title-image classify →
+   * source history → Other. Helper outage preserves the classifier (None).
    *
    * @param \Drupal\Core\Entity\FieldableEntityInterface $entity
    *   The entity being classified.
@@ -146,18 +154,44 @@ class ReportContentFormatDetector {
    *   Resolution outcome (apply via shouldApply()).
    */
   public function resolveContentFormat(FieldableEntityInterface $entity): ReportContentFormatDetectionResult {
-    // @todo add source-history heuristics (steps 3–4).
     $this->cascadeMissDetail = NULL;
-    $hit = $this->detectUnDocument($entity) ?? $this->detectTitleImageFormat($entity);
+    $this->preserveClassifier = FALSE;
+
+    $hit = $this->detectUnDocument($entity);
     if ($hit !== NULL) {
       return $hit;
     }
 
-    return new ReportContentFormatDetectionResult(
-      termId: NULL,
-      source: ContentFormatDetectionSource::None,
-      detail: $this->cascadeMissDetail,
-    );
+    $hit = $this->detectTitleKeywords($entity);
+    if ($hit !== NULL) {
+      return $hit;
+    }
+
+    if ($this->hasNoFile($entity)) {
+      return $this->buildTermKeyResult(
+        ContentFormatTermKey::NewsAndPressRelease,
+        ContentFormatDetectionSource::NoFileDefault,
+      ) ?? $this->buildNoneResult();
+    }
+
+    $hit = $this->detectTitleImageFormat($entity);
+    if ($hit !== NULL) {
+      return $hit;
+    }
+
+    if ($this->preserveClassifier) {
+      return $this->buildNoneResult();
+    }
+
+    $hit = $this->detectSourceHistory($entity);
+    if ($hit !== NULL) {
+      return $hit;
+    }
+
+    return $this->buildTermKeyResult(
+      ContentFormatTermKey::Other,
+      ContentFormatDetectionSource::OtherDefault,
+    ) ?? $this->buildNoneResult();
   }
 
   /**
@@ -217,7 +251,100 @@ class ReportContentFormatDetector {
   }
 
   /**
+   * Detect format from ordered title keyword overrides.
+   *
+   * @param \Drupal\Core\Entity\FieldableEntityInterface $entity
+   *   The entity being classified.
+   *
+   * @return \Drupal\reliefweb_ai\Dto\ReportContentFormatDetectionResult|null
+   *   Result when a configured pattern matches the title.
+   */
+  public function detectTitleKeywords(FieldableEntityInterface $entity): ?ReportContentFormatDetectionResult {
+    $title = mb_strtolower((string) $entity->label());
+    if ($title === '') {
+      return NULL;
+    }
+
+    $list_key = $this->hasNoFile($entity) ? 'no_file' : 'with_file';
+    $patterns = $this->getTitleKeywordPatterns($list_key);
+    foreach ($patterns as $entry) {
+      $pattern = mb_strtolower($entry['pattern']);
+      if ($pattern === '' || !str_contains($title, $pattern)) {
+        continue;
+      }
+
+      $term_key = ContentFormatTermKey::tryFrom($entry['format']);
+      if ($term_key === NULL) {
+        $this->logger->warning('Title keyword pattern "@pattern" has unknown format "@format".', [
+          '@pattern' => $entry['pattern'],
+          '@format' => $entry['format'],
+        ]);
+        continue;
+      }
+
+      $term_id = $this->getContentFormatTermId($term_key);
+      if ($term_id === NULL) {
+        $this->logger->warning('Title keyword format term missing for @key.', [
+          '@key' => $term_key->value,
+        ]);
+        continue;
+      }
+
+      return new ReportContentFormatDetectionResult(
+        termId: $term_id,
+        source: ContentFormatDetectionSource::TitleKeyword,
+        detail: $entry['pattern'],
+      );
+    }
+
+    return NULL;
+  }
+
+  /**
+   * Detect format from the primary source's recent published distribution.
+   *
+   * @param \Drupal\Core\Entity\FieldableEntityInterface $entity
+   *   The entity being classified.
+   *
+   * @return \Drupal\reliefweb_ai\Dto\ReportContentFormatDetectionResult|null
+   *   Result when a dominant format exists for the first field_source.
+   */
+  public function detectSourceHistory(FieldableEntityInterface $entity): ?ReportContentFormatDetectionResult {
+    $source_tid = $this->getPrimarySourceTid($entity);
+    if ($source_tid === NULL) {
+      $this->setMissDetail('no source');
+      return NULL;
+    }
+
+    $history = $this->sourceFormatHistory->getDominantFormat(
+      $source_tid,
+      $this->getVerifiedContentFormatTermIds(),
+    );
+    if ($history === NULL) {
+      $this->setMissDetail('no dominant source format');
+      return NULL;
+    }
+
+    $term_id = $this->getContentFormatTermId($history->termKey);
+    if ($term_id === NULL) {
+      $this->setMissDetail('history term missing: ' . $history->termKey->value);
+      return NULL;
+    }
+
+    $share_pct = (int) round($history->share * 100);
+    return new ReportContentFormatDetectionResult(
+      termId: $term_id,
+      source: ContentFormatDetectionSource::SourceHistory,
+      detail: $history->termKey->value . ' ' . $share_pct . '% n=' . $history->sampleSize,
+    );
+  }
+
+  /**
    * Detect format via ocha_ai_helper title-image-fusion on PDF preview.
+   *
+   * Helper outage sets preserveClassifier so the cascade keeps the classifier.
+   * Soft misses (no preview, unknown label, etc.) fall through to history or
+   * Other.
    *
    * @param \Drupal\Core\Entity\FieldableEntityInterface $entity
    *   The entity being classified.
@@ -234,13 +361,13 @@ class ReportContentFormatDetector {
 
     if ($this->ochaAiHelper === NULL) {
       $this->logger->warning('Title-image format classify skipped: reliefweb_ocha_ai_helper is not available.');
-      $this->setMissDetail('helper unavailable');
+      $this->markHelperOutage('helper outage');
       return NULL;
     }
 
     if (!$this->ochaAiHelper->isConfigured()) {
       $this->logger->warning('Title-image format classify skipped: ocha_ai_helper base_url is empty.');
-      $this->setMissDetail('no helper base url');
+      $this->markHelperOutage('helper outage');
       return NULL;
     }
 
@@ -269,6 +396,9 @@ class ReportContentFormatDetector {
         $image_path,
         $settings['timeout'],
       );
+      if ($this->preserveClassifier) {
+        return NULL;
+      }
       if ($response === NULL) {
         $this->setMissDetail('classify failed');
         continue;
@@ -417,6 +547,7 @@ class ReportContentFormatDetector {
     );
 
     if ($this->ochaAiHelper === NULL) {
+      $this->markHelperOutage('helper outage');
       return NULL;
     }
 
@@ -427,12 +558,14 @@ class ReportContentFormatDetector {
       $this->logger->warning('Title-image format classify request failed: @message', [
         '@message' => $exception->getMessage(),
       ]);
+      $this->markHelperOutage('helper outage');
       return NULL;
     }
     catch (\Throwable $exception) {
       $this->logger->warning('Title-image format classify unexpected failure: @message', [
         '@message' => $exception->getMessage(),
       ]);
+      $this->markHelperOutage('helper outage');
       return NULL;
     }
   }
@@ -476,6 +609,127 @@ class ReportContentFormatDetector {
       'timeout' => max(1.0, $timeout),
       'image_style' => (string) ($configured['image_style'] ?? 'large'),
     ];
+  }
+
+  /**
+   * Read ordered title keyword patterns for a list key.
+   *
+   * @param string $list_key
+   *   Either "no_file" or "with_file".
+   *
+   * @return list<array{pattern: string, format: string}>
+   *   Normalized pattern entries.
+   */
+  protected function getTitleKeywordPatterns(string $list_key): array {
+    $configured = $this->configFactory
+      ->get('reliefweb_ai.settings')
+      ->get('content_format_detection.title_keywords.' . $list_key);
+    if (!is_array($configured)) {
+      return [];
+    }
+
+    $patterns = [];
+    foreach ($configured as $entry) {
+      if (!is_array($entry)) {
+        continue;
+      }
+      $pattern = trim((string) ($entry['pattern'] ?? ''));
+      $format = trim((string) ($entry['format'] ?? ''));
+      if ($pattern === '' || $format === '') {
+        continue;
+      }
+      $patterns[] = [
+        'pattern' => $pattern,
+        'format' => $format,
+      ];
+    }
+
+    return $patterns;
+  }
+
+  /**
+   * Whether the entity has no attachment file.
+   *
+   * @param \Drupal\Core\Entity\FieldableEntityInterface $entity
+   *   Entity being classified.
+   *
+   * @return bool
+   *   TRUE when field_file is missing or empty.
+   */
+  protected function hasNoFile(FieldableEntityInterface $entity): bool {
+    return !$entity->hasField('field_file') || $entity->get('field_file')->isEmpty();
+  }
+
+  /**
+   * First field_source target ID (delta 0), if present.
+   *
+   * @param \Drupal\Core\Entity\FieldableEntityInterface $entity
+   *   Entity being classified.
+   *
+   * @return int|null
+   *   Source tid, or NULL when missing.
+   */
+  protected function getPrimarySourceTid(FieldableEntityInterface $entity): ?int {
+    if (!$entity->hasField('field_source') || $entity->get('field_source')->isEmpty()) {
+      return NULL;
+    }
+
+    $item = $entity->get('field_source')->first();
+    if ($item === NULL) {
+      return NULL;
+    }
+
+    $tid = $item->target_id ?? NULL;
+    if (!is_int($tid) && !(is_string($tid) && ctype_digit($tid))) {
+      return NULL;
+    }
+    $tid = (int) $tid;
+    return $tid > 0 ? $tid : NULL;
+  }
+
+  /**
+   * Build a result for a verified content-format term key.
+   *
+   * @param \Drupal\reliefweb_ai\Enum\ContentFormatTermKey $term_key
+   *   Term key to apply.
+   * @param \Drupal\reliefweb_ai\Enum\ContentFormatDetectionSource $source
+   *   Detection source.
+   * @param string|null $detail
+   *   Optional detail for messaging.
+   *
+   * @return \Drupal\reliefweb_ai\Dto\ReportContentFormatDetectionResult|null
+   *   Result, or NULL when the term ID is missing.
+   */
+  protected function buildTermKeyResult(
+    ContentFormatTermKey $term_key,
+    ContentFormatDetectionSource $source,
+    ?string $detail = NULL,
+  ): ?ReportContentFormatDetectionResult {
+    $term_id = $this->getContentFormatTermId($term_key);
+    if ($term_id === NULL) {
+      $this->setMissDetail('term missing: ' . $term_key->value);
+      return NULL;
+    }
+
+    return new ReportContentFormatDetectionResult(
+      termId: $term_id,
+      source: $source,
+      detail: $detail,
+    );
+  }
+
+  /**
+   * Build a None (keep classifier) outcome using the current miss detail.
+   *
+   * @return \Drupal\reliefweb_ai\Dto\ReportContentFormatDetectionResult
+   *   None outcome.
+   */
+  protected function buildNoneResult(): ReportContentFormatDetectionResult {
+    return new ReportContentFormatDetectionResult(
+      termId: NULL,
+      source: ContentFormatDetectionSource::None,
+      detail: $this->cascadeMissDetail,
+    );
   }
 
   /**
@@ -576,6 +830,17 @@ class ReportContentFormatDetector {
     );
 
     return $set;
+  }
+
+  /**
+   * Mark helper outage so the cascade preserves the classifier.
+   *
+   * @param string $detail
+   *   Short reason shown in simulation notes.
+   */
+  protected function markHelperOutage(string $detail): void {
+    $this->preserveClassifier = TRUE;
+    $this->setMissDetail($detail);
   }
 
   /**

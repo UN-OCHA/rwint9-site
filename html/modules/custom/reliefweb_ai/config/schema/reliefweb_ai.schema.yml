@@ -71,6 +71,50 @@ reliefweb_ai.settings:
             evaluation_and_lessons_learned:
               type: integer
               label: 'Term ID for Evaluation and Lessons Learned.'
+        title_keywords:
+          type: mapping
+          label: 'Ordered title substring overrides (case-insensitive; first match wins).'
+          mapping:
+            no_file:
+              type: sequence
+              label: 'Patterns for reports without an attachment.'
+              sequence:
+                type: mapping
+                mapping:
+                  pattern:
+                    type: string
+                    label: 'Title substring to match.'
+                  format:
+                    type: string
+                    label: 'ContentFormatTermKey value (e.g. situation_report).'
+            with_file:
+              type: sequence
+              label: 'Patterns for reports with an attachment (skips title-image classify).'
+              sequence:
+                type: mapping
+                mapping:
+                  pattern:
+                    type: string
+                    label: 'Title substring to match.'
+                  format:
+                    type: string
+                    label: 'ContentFormatTermKey value (e.g. situation_report).'
+        source_history:
+          type: mapping
+          label: 'Source content-format history thresholds.'
+          mapping:
+            lookback_years:
+              type: integer
+              label: 'Years of published reports to include.'
+            min_sample:
+              type: integer
+              label: 'Minimum report count required for a dominant format.'
+            min_share:
+              type: float
+              label: 'Minimum share (0–1) of the dominant format among samples.'
+            sample:
+              type: string
+              label: 'Which reports to count (all or with_file).'
         title_image_classify:
           type: mapping
           label: 'Title-image fusion classifier (ocha_ai_helper) settings.'
