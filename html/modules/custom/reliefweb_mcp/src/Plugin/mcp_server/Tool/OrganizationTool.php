@@ -34,7 +34,9 @@ use Mcp\Server\ClientGateway;
         'description' => 'The maximum number of items to return.',
       ],
     ],
-    'required' => [],
+    'required' => [
+      'name',
+    ],
   ],
   outputSchema: [
     'type' => 'object',

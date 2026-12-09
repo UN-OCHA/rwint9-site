@@ -88,7 +88,7 @@ abstract class BaseTool extends ToolPluginBase {
     // If label is numeric, try to load the term by ID first.
     if (is_numeric($label)) {
       $term = $this->entityTypeManager->getStorage('taxonomy_term')->load((int) $label);
-      if ($term) {
+      if ($term && $term->bundle() === $vocabulary) {
         return $term;
       }
     }

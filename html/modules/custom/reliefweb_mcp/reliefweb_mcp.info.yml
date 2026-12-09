@@ -6,3 +6,4 @@ core_version_requirement: ^11
 dependencies:
   - mcp_server:mcp_server
   - reliefweb_api:reliefweb_api
+  - reliefweb_utility:reliefweb_utility

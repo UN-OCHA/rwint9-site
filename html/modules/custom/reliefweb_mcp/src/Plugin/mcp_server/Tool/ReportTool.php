@@ -288,7 +288,7 @@ final class ReportTool extends BaseTool {
     }
 
     if ($content_format !== '') {
-      $content_format_term = $this->getTerm($content_format, 'format');
+      $content_format_term = $this->getTerm($content_format, 'content_format');
       if (!$content_format_term) {
         return [
           'success' => FALSE,
@@ -398,6 +398,7 @@ final class ReportTool extends BaseTool {
     $payload['fields']['include'][] = 'format.id';
     $payload['fields']['include'][] = 'disaster_type.id';
     $payload['fields']['include'][] = 'language.id';
+    $payload['fields']['include'][] = 'origin';
 
     return $payload;
   }
@@ -506,7 +507,7 @@ final class ReportTool extends BaseTool {
         'summary' => $summary,
         'format' => $format,
         'tags' => $tags,
-        'origin' => $fields['origin_notes'] ?? '',
+        'origin' => $fields['origin'] ?? '',
       ];
 
       // Url to the article.
@@ -530,7 +531,7 @@ final class ReportTool extends BaseTool {
       if (!empty($fields['file'])) {
         foreach ($fields['file'] as $file) {
           $data['files'][] = [
-            'name' => $file['name'] ?? '',
+            'name' => $file['filename'] ?? '',
             'url' => UrlHelper::stripDangerousProtocols($file['url'] ?? ''),
           ];
         }
