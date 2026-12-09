@@ -188,6 +188,149 @@ final class ReportTool extends BaseTool {
       ];
     }
 
+    if ($country !== '') {
+      $country_term = $this->getTerm($country, 'country', 'field_iso3');
+      if (!$country_term) {
+        return [
+          'success' => FALSE,
+          'message' => 'Invalid country.',
+          'data' => [],
+        ];
+      }
+
+      $payload['filter']['conditions'][] = [
+        'field' => 'country.id',
+        'value' => $country_term->id(),
+      ];
+    }
+
+    if ($organization !== '') {
+      $organization_term = $this->getTerm($organization, 'source');
+      if (!$organization_term) {
+        return [
+          'success' => FALSE,
+          'message' => 'Invalid organization.',
+          'data' => [],
+        ];
+      }
+
+      $payload['filter']['conditions'][] = [
+        'field' => 'organization.id',
+        'value' => $organization_term->id(),
+      ];
+    }
+
+    if ($organization_type !== '') {
+      $organization_type_term = $this->getTerm($organization_type, 'organization_type');
+      if (!$organization_type_term) {
+        return [
+          'success' => FALSE,
+          'message' => 'Invalid organization type.',
+          'data' => [],
+        ];
+      }
+
+      $payload['filter']['conditions'][] = [
+        'field' => 'organization_type.id',
+        'value' => $organization_type_term->id(),
+      ];
+    }
+
+    if ($disaster !== '') {
+      $disaster_term = $this->getTerm($disaster, 'disaster');
+      if (!$disaster_term) {
+        return [
+          'success' => FALSE,
+          'message' => 'Invalid disaster.',
+          'data' => [],
+        ];
+      }
+
+      $payload['filter']['conditions'][] = [
+        'field' => 'disaster.id',
+        'value' => $disaster_term->id(),
+      ];
+    }
+
+    if ($disaster_type !== '') {
+      $disaster_type_term = $this->getTerm($disaster_type, 'disaster_type');
+      if (!$disaster_type_term) {
+        return [
+          'success' => FALSE,
+          'message' => 'Invalid disaster type.',
+          'data' => [],
+        ];
+      }
+
+      $payload['filter']['conditions'][] = [
+        'field' => 'disaster_type.id',
+        'value' => $disaster_type_term->id(),
+      ];
+    }
+
+    if ($theme !== '') {
+      $theme_term = $this->getTerm($theme, 'theme');
+      if (!$theme_term) {
+        return [
+          'success' => FALSE,
+          'message' => 'Invalid theme.',
+          'data' => [],
+        ];
+      }
+
+      $payload['filter']['conditions'][] = [
+        'field' => 'theme.id',
+        'value' => $theme_term->id(),
+      ];
+    }
+
+    if ($content_format !== '') {
+      $content_format_term = $this->getTerm($content_format, 'format');
+      if (!$content_format_term) {
+        return [
+          'success' => FALSE,
+          'message' => 'Invalid content format.',
+          'data' => [],
+        ];
+      }
+
+      $payload['filter']['conditions'][] = [
+        'field' => 'format.id',
+        'value' => $content_format_term->id(),
+      ];
+    }
+
+    if ($language !== '') {
+      $language_term = $this->getTerm($language, 'language', 'field_language_code');
+      if (!$language_term) {
+        return [
+          'success' => FALSE,
+          'message' => 'Invalid language.',
+          'data' => [],
+        ];
+      }
+
+      $payload['filter']['conditions'][] = [
+        'field' => 'language.id',
+        'value' => $language_term->id(),
+      ];
+    }
+
+    if ($publication_date !== '') {
+      $publication_date = strtolower($publication_date);
+      [$from, $to] = explode(' to ', $publication_date);
+      $from = new \DateTime($from);
+      $to = new \DateTime($to);
+
+      $payload['filter']['conditions'][] = [
+        'field' => 'date.original',
+        'value' => [
+          'from' => $from->format('c'),
+          'to' => $to->format('c'),
+        ],
+      ];
+    }
+
     // Fetch and process reports from the API.
     $data = $this->apiClient->request('reports', $payload, request_id: 'mcp.report');
     if ($data === NULL) {
@@ -242,6 +385,7 @@ final class ReportTool extends BaseTool {
     $payload['fields']['include'][] = 'theme.id';
     $payload['fields']['include'][] = 'format.id';
     $payload['fields']['include'][] = 'disaster_type.id';
+    $payload['fields']['include'][] = 'language.id';
 
     return $payload;
   }
