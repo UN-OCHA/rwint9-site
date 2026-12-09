@@ -7,6 +7,9 @@ namespace Drupal\reliefweb_mcp\Plugin\mcp_server\Tool;
 use Drupal\Core\StringTranslation\TranslatableMarkup;
 use Drupal\mcp_server\Attribute\Tool;
 use Drupal\reliefweb_rivers\RiverServiceBase;
+use Drupal\reliefweb_utility\Helpers\HtmlSanitizer;
+use Drupal\reliefweb_utility\Helpers\HtmlSummarizer;
+use Drupal\reliefweb_utility\Helpers\UrlHelper;
 use Mcp\Server\ClientGateway;
 
 /**
@@ -348,7 +351,7 @@ final class ReportTool extends BaseTool {
       ];
     }
 
-    $reports = RiverServiceBase::getRiverData('report', $data);
+    $reports = $this->parseApiData($data);
     $output = [];
 
     if (!empty($reports)) {
@@ -358,6 +361,8 @@ final class ReportTool extends BaseTool {
           'title' => $report['title'] ?? '',
           'summary' => $report['summary'] ?? '',
           'url' => $report['url'] ?? '',
+          'origin' => $report['origin'] ?? '',
+          'files' => $report['files'] ?? [],
         ];
       }
     }
@@ -405,6 +410,149 @@ final class ReportTool extends BaseTool {
    */
   protected function getReportRiverApiPayload(): array {
     return RiverServiceBase::getRiverApiPayload('report', 'report');
+  }
+
+  /**
+   * Parse API data into a structured array of reports.
+   *
+   * @param array $api_data
+   *   The raw API data.
+   *
+   * @return array
+   *   The parsed reports.
+   */
+  public function parseApiData(array $api_data) {
+    // Retrieve the API data (with backward compatibility).
+    $items = $api_data['items'] ?? $api_data['data'] ?? [];
+
+    // Parse the entities retrieved from the API.
+    $entities = [];
+    foreach ($items as $item) {
+      $fields = $item['fields'];
+      $title = $fields['title'];
+
+      // Summary.
+      $summary = '';
+      // Always show the headline summary if available.
+      if (!empty($fields['headline']['summary'])) {
+        // The headline summary is plain text.
+        $summary = $fields['headline']['summary'];
+      }
+      elseif (!empty($fields['summary'])) {
+        $summary = $fields['summary'];
+      }
+      elseif (!empty($fields['body-html'])) {
+        // Summarize the body. The average headline summary length is 182
+        // characters so 200 characters sounds reasonable as there is often
+        // date or location information at the beginning of the normal body
+        // text, so we add a bit of margin to have more useful information in
+        // the generated summary.
+        // @todo do the summarization in the template instead?
+        $body = HtmlSanitizer::sanitize($fields['body-html']);
+        $summary = HtmlSummarizer::summarize($body, 200);
+      }
+
+      // Tags (countries, sources etc.).
+      $tags = [];
+
+      // Countries.
+      $countries = [];
+      foreach ($fields['country'] ?? [] as $country) {
+        $countries[] = [
+          'name' => $country['name'],
+          'shortname' => $country['shortname'] ?? $country['name'],
+          'code' => $country['iso3'] ?? '',
+          'main' => !empty($country['primary']),
+        ];
+      }
+      $tags['country'] = $countries;
+
+      // Sources.
+      $sources = [];
+      foreach ($fields['source'] ?? [] as $source) {
+        $sources[] = [
+          'name' => $source['name'],
+          'shortname' => $source['shortname'] ?? $source['name'],
+        ];
+      }
+      $tags['source'] = $sources;
+
+      // Languages.
+      $languages = [];
+      foreach ($fields['language'] ?? [] as $language) {
+        $languages[] = [
+          'name' => $language['name'],
+          'code' => $language['code'],
+        ];
+      }
+      $tags['language'] = $languages;
+
+      // Determine document type.
+      $format = '';
+      if (!empty($fields['format'])) {
+        if (isset($fields['format']['name'])) {
+          $format = $fields['format']['name'];
+        }
+        elseif (isset($fields['format'][0]['name'])) {
+          $format = $fields['format'][0]['name'];
+        }
+      }
+
+      // Base article data.
+      $data = [
+        'id' => $item['id'],
+        'bundle' => 'report',
+        'title' => $title,
+        'summary' => $summary,
+        'format' => $format,
+        'tags' => $tags,
+        'origin' => $fields['origin_notes'] ?? '',
+      ];
+
+      // Url to the article.
+      if (isset($fields['url_alias'])) {
+        $data['url'] = UrlHelper::stripDangerousProtocols($fields['url_alias']);
+      }
+      else {
+        $data['url'] = UrlHelper::getAliasFromPath('/node/' . $item['id']);
+      }
+
+      // Creation and publication dates.
+      if (isset($fields['date']['created'])) {
+        $data['posted'] = $this->createDate($fields['date']['created']);
+      }
+      if (isset($fields['date']['original'])) {
+        $data['published'] = $this->createDate($fields['date']['original']);
+      }
+
+      // Attachments.
+      $data['files'] = [];
+      if (!empty($fields['file'])) {
+        foreach ($fields['file'] as $file) {
+          $data['files'][] = [
+            'name' => $file['name'] ?? '',
+            'url' => UrlHelper::stripDangerousProtocols($file['url'] ?? ''),
+          ];
+        }
+      }
+
+      $entities[$item['id']] = $data;
+    }
+
+    return $entities;
+  }
+
+  /**
+   * Creates a DateTime object from a given date string in UTC timezone.
+   *
+   * @param string $date
+   *   The date string.
+   *
+   * @return \DateTime
+   *   The DateTime object.
+   */
+  public function createDate(string $date) {
+    return new \DateTime($date, new \DateTimeZone('UTC'));
   }
 
 }
