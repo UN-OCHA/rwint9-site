@@ -1,5 +1,5 @@
 {
-    "_hash": "480c331f23b745cec4b5853fff3f86823a84129832b0900ef172b83e6a3e03e4",
+    "_hash": "71def84b4e9c67090db82c12782aacc94130df431fe32d11e209b658897f95b0",
     "patches": {
         "drupal/amazon_ses": [
             {
@@ -175,18 +175,6 @@
                 "description": "https://www.drupal.org/project/social_auth_linkedin/issues/3399739",
                 "url": "PATCHES/social_auth_linkedin-3399739-mr4.patch",
                 "sha256": "80e48fc12fbb25fe7414c63bbb18d3517d594deaf0529e3a0f080c45f9e42051",
-                "depth": 1,
-                "extra": {
-                    "provenance": "patches-file:composer.patches.json"
-                }
-            }
-        ],
-        "drupal/username_enumeration_prevention": [
-            {
-                "package": "drupal/username_enumeration_prevention",
-                "description": "Avoid leaking the path via Drupal.settings json",
-                "url": "PATCHES/username_enumeration_prevention-user-login-block-form-3312288.patch",
-                "sha256": "d69c3af6d81a028ee001324682c5ddce14124632b4a83e240cd2f838905ede87",
                 "depth": 1,
                 "extra": {
                     "provenance": "patches-file:composer.patches.json"
