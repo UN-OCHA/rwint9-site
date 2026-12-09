@@ -127,7 +127,6 @@ final class OrganizationTool extends BaseTool {
       $query->condition($names);
     }
 
-    $query->range($offset, $limit);
     $result = $query->execute();
     $data = [];
 
@@ -163,6 +162,8 @@ final class OrganizationTool extends BaseTool {
         return 0;
       });
     }
+
+    $data = array_slice($data, $offset, $limit);
 
     return [
       'success' => TRUE,
