@@ -318,9 +318,16 @@ final class ReportTool extends BaseTool {
 
     if ($publication_date !== '') {
       $publication_date = strtolower($publication_date);
-      [$from, $to] = explode(' to ', $publication_date);
-      $from = new \DateTime($from);
-      $to = new \DateTime($to);
+      $valid_format = preg_match('/\A([0-9]{4}-[0-9]{2}-[0-9]{2}) to ([0-9]{4}-[0-9]{2}-[0-9]{2})\z/', $publication_date, $dates) === 1;
+      $from = $valid_format ? \DateTime::createFromFormat('!Y-m-d', $dates[1]) : FALSE;
+      $to = $valid_format ? \DateTime::createFromFormat('!Y-m-d', $dates[2]) : FALSE;
+      if ($from === FALSE || $to === FALSE || $from->format('Y-m-d') !== $dates[1] || $to->format('Y-m-d') !== $dates[2] || $from > $to) {
+        return [
+          'success' => FALSE,
+          'message' => 'Invalid publication date range. Use YYYY-MM-DD to YYYY-MM-DD with valid, ordered dates.',
+          'data' => [],
+        ];
+      }
 
       $payload['filter']['conditions'][] = [
         'field' => 'date.original',
