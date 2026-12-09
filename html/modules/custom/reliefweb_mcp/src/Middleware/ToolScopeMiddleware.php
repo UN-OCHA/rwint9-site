@@ -53,7 +53,7 @@ final class ToolScopeMiddleware implements MiddlewareInterface {
     $messages = array_values(array_filter($is_batch ? $payload : [$payload], 'is_array'));
 
     // Extract AppName from HTTP headers.
-    $app_name = $request->getHeaderLine('app-name');
+    $app_name = $request->getHeaderLine('Authorization');
     if (empty($app_name)) {
       return $this->deny($messages, $is_batch, 400, -32003, 'APP-NAME header required');
     }
