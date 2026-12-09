@@ -333,7 +333,7 @@ final class ReportTool extends BaseTool {
         'field' => 'date.original',
         'value' => [
           'from' => $from->format('c'),
-          'to' => $to->format('c'),
+          'to' => $to->setTime(23, 59, 59)->format('c'),
         ],
       ];
     }
