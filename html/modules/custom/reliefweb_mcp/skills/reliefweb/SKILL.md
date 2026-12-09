@@ -19,5 +19,7 @@ Stay informed. Stay connected. Use ReliefWeb to power your humanitarian decision
 
 ## Humanitarian Terms
 
-- [Theme](skill://reliefweb_theme)
+- [Content Format](skill://reliefweb_content-format)
 - [Disaster Type](skill://reliefweb_disaster-type)
+- [Organization Type](skill://reliefweb_organization-type)
+- [Theme](skill://reliefweb_theme)
