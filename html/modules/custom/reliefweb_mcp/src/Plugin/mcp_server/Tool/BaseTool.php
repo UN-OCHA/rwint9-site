@@ -59,11 +59,10 @@ abstract class BaseTool extends ToolPluginBase {
   }
 
   /**
-   * Make sure input only contains letters and numbers.
+   * Trim surrounding whitespace without changing identifiers or labels.
    */
   protected function sanitizeInput(string $input): string {
-    $input = trim($input);
-    return preg_replace('/[^a-zA-Z0-9\(\) \-]/', '', $input);
+    return trim($input);
   }
 
   /**
