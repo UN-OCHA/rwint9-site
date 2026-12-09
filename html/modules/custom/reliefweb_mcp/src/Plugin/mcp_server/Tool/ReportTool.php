@@ -160,6 +160,10 @@ final class ReportTool extends BaseTool {
       $payload['filter']['operator'] = 'AND';
     }
 
+    // Get appname from request headers.
+    $app_name = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
+    $payload['appname'] = $app_name;
+
     // Build all filters.
     if ($primary_country !== '') {
       $country_term = $this->getTerm($primary_country, 'country', 'field_iso3');
