@@ -198,7 +198,7 @@ class ReliefWebContentAnalyzerSettingsForm extends ConfigFormBase {
     $form['report_duplicate_matching']['embedding_similarity_threshold'] = [
       '#type' => 'number',
       '#title' => $this->t('Embedding similarity threshold'),
-      '#description' => $this->t('Minimum embedding cosine (0–1) for nearest-neighbor retrieval and soft near-duplicates after TF-IDF filtering. Uses stored vectors or the Content embeddings embed endpoint.'),
+      '#description' => $this->t('Minimum embedding cosine (0–1) for nearest-neighbor retrieval and soft near-duplicates after TF-IDF filtering. Uses stored vectors or ocha_ai_helper text/deduplicate/embed when missing.'),
       '#default_value' => $report_duplicate_matching['embedding_similarity_threshold'],
       '#min' => 0,
       '#max' => 1,
@@ -281,16 +281,7 @@ class ReliefWebContentAnalyzerSettingsForm extends ConfigFormBase {
       '#title' => $this->t('Content embeddings'),
       '#group' => 'report_duplicate_matching_tabs',
       '#tree' => TRUE,
-      '#description' => $this->t('Stores Model2Vec embeddings for near-duplicate search (default backend: MariaDB VECTOR). Generate with <code>drush rwca:embed</code>. The duplicate matcher uses this embed endpoint for probe/candidate vectors when not already stored.'),
-    ];
-
-    $form['content_embeddings']['embed_endpoint'] = [
-      '#type' => 'textfield',
-      '#title' => $this->t('Embed endpoint'),
-      '#description' => $this->t('AI helper URL for POST /text/deduplicate/embed.'),
-      '#default_value' => $content_embeddings->embedEndpoint,
-      '#maxlength' => 512,
-      '#required' => TRUE,
+      '#description' => $this->t('Stores Model2Vec embeddings for near-duplicate search (default backend: MariaDB VECTOR). Generate with <code>drush rwca:embed</code>. Uses <code>base_url</code> from ReliefWeb OCHA AI Helper settings for probe/candidate vectors when not already stored.'),
     ];
 
     $form['content_embeddings']['dimensions'] = [
@@ -1440,7 +1431,6 @@ class ReliefWebContentAnalyzerSettingsForm extends ConfigFormBase {
       }
     }
     $config->set('content_embeddings', [
-      'embed_endpoint' => trim((string) ($embedding_values['embed_endpoint'] ?? '')),
       'dimensions' => max(1, (int) ($embedding_values['dimensions'] ?? 256)),
       'default_timeout' => max(1.0, (float) ($embedding_values['default_timeout'] ?? 60)),
       'sources' => [

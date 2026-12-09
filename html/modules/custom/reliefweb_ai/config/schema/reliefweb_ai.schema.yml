@@ -30,3 +30,98 @@ reliefweb_ai.settings:
         eld_database:
           type: string
           label: 'Eld ngram database size (small, medium, large, or extralarge).'
+    content_format_detection:
+      type: mapping
+      label: 'Settings for content format detection heuristics.'
+      mapping:
+        term_ids:
+          type: mapping
+          label: 'Content format taxonomy term IDs keyed by logical name.'
+          mapping:
+            news_and_press_release:
+              type: integer
+              label: 'Term ID for News and Press Release.'
+            situation_report:
+              type: integer
+              label: 'Term ID for Situation Report.'
+            map:
+              type: integer
+              label: 'Term ID for Map.'
+            infographic:
+              type: integer
+              label: 'Term ID for Infographic.'
+            analysis:
+              type: integer
+              label: 'Term ID for Analysis.'
+            other:
+              type: integer
+              label: 'Term ID for Other.'
+            assessment:
+              type: integer
+              label: 'Term ID for Assessment.'
+            manual_and_guideline:
+              type: integer
+              label: 'Term ID for Manual and Guideline.'
+            appeal:
+              type: integer
+              label: 'Term ID for Appeal.'
+            un_document:
+              type: integer
+              label: 'Term ID for UN Document.'
+            evaluation_and_lessons_learned:
+              type: integer
+              label: 'Term ID for Evaluation and Lessons Learned.'
+        title_keywords:
+          type: mapping
+          label: 'Ordered title substring overrides (case-insensitive; first match wins).'
+          mapping:
+            no_file:
+              type: sequence
+              label: 'Patterns for reports without an attachment.'
+              sequence:
+                type: mapping
+                mapping:
+                  pattern:
+                    type: string
+                    label: 'Title substring to match.'
+                  format:
+                    type: string
+                    label: 'ContentFormatTermKey value (e.g. situation_report).'
+            with_file:
+              type: sequence
+              label: 'Patterns for reports with an attachment (skips title-image classify).'
+              sequence:
+                type: mapping
+                mapping:
+                  pattern:
+                    type: string
+                    label: 'Title substring to match.'
+                  format:
+                    type: string
+                    label: 'ContentFormatTermKey value (e.g. situation_report).'
+        source_history:
+          type: mapping
+          label: 'Source content-format history thresholds.'
+          mapping:
+            lookback_years:
+              type: integer
+              label: 'Years of published reports to include.'
+            min_sample:
+              type: integer
+              label: 'Minimum report count required for a dominant format.'
+            min_share:
+              type: float
+              label: 'Minimum share (0–1) of the dominant format among samples.'
+            sample:
+              type: string
+              label: 'Which reports to count (all or with_file).'
+        title_image_classify:
+          type: mapping
+          label: 'Title-image fusion classifier (ocha_ai_helper) settings.'
+          mapping:
+            timeout:
+              type: integer
+              label: 'HTTP timeout in seconds (defaults to reliefweb_ocha_ai_helper.settings timeout).'
+            image_style:
+              type: string
+              label: 'Image style machine name for the preview derivative sent to the classifier.'

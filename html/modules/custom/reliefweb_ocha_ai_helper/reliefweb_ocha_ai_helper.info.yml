@@ -1,0 +1,5 @@
+type: module
+name: ReliefWeb OCHA AI Helper
+description: 'HTTP client and DTOs for the ocha_ai_helper service (embeddings, content format classify).'
+package: reliefweb
+core_version_requirement: ^10 || ^11 || ^12
