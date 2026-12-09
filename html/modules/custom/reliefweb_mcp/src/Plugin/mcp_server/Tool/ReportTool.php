@@ -215,7 +215,7 @@ final class ReportTool extends BaseTool {
       }
 
       $payload['filter']['conditions'][] = [
-        'field' => 'organization.id',
+        'field' => 'source.id',
         'value' => $organization_term->id(),
       ];
     }
