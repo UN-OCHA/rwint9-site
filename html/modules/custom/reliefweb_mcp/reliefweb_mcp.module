@@ -1,0 +1,13 @@
+<?php
+
+/**
+ * @file
+ * Provides ReliefWeb MCP server integration.
+ */
+
+/**
+ * Implements hook_mcp_server_instructions_alter().
+ */
+function reliefweb_mcp_mcp_server_instructions_alter(?string &$instructions): void {
+  $instructions = 'ReliefWeb MCP server, for indepth analysis of ReliefWeb reports.';
+}
