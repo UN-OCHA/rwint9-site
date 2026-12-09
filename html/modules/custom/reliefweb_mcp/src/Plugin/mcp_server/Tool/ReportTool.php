@@ -35,7 +35,7 @@ use Mcp\Server\ClientGateway;
       ],
       'organization' => [
         'type' => 'string',
-        'description' => 'The organization id associated with the report. Use the reliefweb_organizations tool to find the id.',
+        'description' => 'The full organization name or organization id associated with the report. Use the reliefweb_organizations tool to find the id.',
       ],
       'organization_type' => [
         'type' => 'string',
@@ -205,7 +205,7 @@ final class ReportTool extends BaseTool {
     }
 
     if ($organization !== '') {
-      $organization_term = $this->getTerm($organization, 'source');
+      $organization_term = $this->getTerm($organization, 'source', 'name');
       if (!$organization_term) {
         return [
           'success' => FALSE,

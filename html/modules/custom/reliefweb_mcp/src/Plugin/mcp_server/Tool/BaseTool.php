@@ -69,7 +69,7 @@ abstract class BaseTool extends ToolPluginBase {
    * Get a taxonomy term by its label and vocabulary.
    *
    * @param string $label
-   *   The label of the term.
+   *   The id or label of the term.
    * @param string $vocabulary
    *   The vocabulary ID.
    * @param string $field
@@ -83,6 +83,14 @@ abstract class BaseTool extends ToolPluginBase {
 
     if (empty($label)) {
       return NULL;
+    }
+
+    // If label is numeric, try to load the term by ID first.
+    if (is_numeric($label)) {
+      $term = $this->entityTypeManager->getStorage('taxonomy_term')->load((int) $label);
+      if ($term) {
+        return $term;
+      }
     }
 
     $values = [

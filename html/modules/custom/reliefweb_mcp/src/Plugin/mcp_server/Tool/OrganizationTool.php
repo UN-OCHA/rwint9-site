@@ -93,7 +93,16 @@ final class OrganizationTool extends BaseTool {
     $offset = max(0, $arguments['offset'] ?? 0);
     $limit = max(0, min(1000, $arguments['limit'] ?? 10));
 
+    // Name of the organization to search for, required.
     $name = $arguments['name'] ?? '';
+    $name = $this->sanitizeInput($name);
+    if ($name === '') {
+      return [
+        'success' => FALSE,
+        'message' => 'The name of the organization is required.',
+        'data' => [],
+      ];
+    }
 
     // Sanitize input values.
     $name = trim($name);
@@ -102,7 +111,8 @@ final class OrganizationTool extends BaseTool {
     $query = $this->entityTypeManager->getStorage('taxonomy_term')->getQuery();
     $query
       ->accessCheck(TRUE)
-      ->condition('vid', $vocabulary_id);
+      ->condition('vid', $vocabulary_id)
+      ->sort('name', 'ASC');
 
     // Do a partial match on name, shortname and longname when searching.
     if ($name !== '') {
@@ -135,6 +145,21 @@ final class OrganizationTool extends BaseTool {
           'aliases' => $term->get('field_aliases')->value ?? '',
         ];
       }
+    }
+
+    // If we have an exact match on short name, prioritize it.
+    if (!empty($data)) {
+      usort($data, function ($a, $b) use ($name) {
+        $a_exact = strcasecmp($a['short_name'], $name) === 0;
+        $b_exact = strcasecmp($b['short_name'], $name) === 0;
+        if ($a_exact && !$b_exact) {
+          return -1;
+        }
+        if (!$a_exact && $b_exact) {
+          return 1;
+        }
+        return 0;
+      });
     }
 
     return [
