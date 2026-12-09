@@ -44,13 +44,14 @@ final class ToolScopeMiddleware implements MiddlewareInterface {
   public function process(ServerRequestInterface $request, RequestHandlerInterface $handler): ResponseInterface {
     $payload = $this->readPayload($request);
 
-    // Only intercept tool calls.
-    if (($payload['method'] ?? NULL) !== 'tools/call') {
-      return $handler->handle($request);
-    }
-
     $is_batch = array_is_list($payload);
     $messages = array_values(array_filter($is_batch ? $payload : [$payload], 'is_array'));
+
+    // JSON-RPC batches contain no top-level method, so inspect each message.
+    $tool_calls = array_filter($messages, static fn (array $message): bool => ($message['method'] ?? NULL) === 'tools/call');
+    if ($tool_calls === []) {
+      return $handler->handle($request);
+    }
 
     // Extract AppName from HTTP headers.
     $app_name = $request->getHeaderLine('Authorization');

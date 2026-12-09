@@ -67,10 +67,13 @@ use Mcp\Server\ClientGateway;
       ],
       'offset' => [
         'type' => 'integer',
+        'minimum' => 0,
         'description' => 'The number of items to skip before starting to collect the result set.',
       ],
       'limit' => [
         'type' => 'integer',
+        'minimum' => 0,
+        'maximum' => 1000,
         'description' => 'The maximum number of items to return.',
       ],
     ],
@@ -97,13 +100,17 @@ use Mcp\Server\ClientGateway;
               'type' => 'string',
               'description' => 'The report ID.',
             ],
-            'name' => [
+            'title' => [
               'type' => 'string',
-              'description' => 'The name of the report.',
+              'description' => 'The report title.',
             ],
-            'primary_country' => [
+            'summary' => [
               'type' => 'string',
-              'description' => 'The primary country iso3 code of the report.',
+              'description' => 'A summary of the report.',
+            ],
+            'url' => [
+              'type' => 'string',
+              'description' => 'The report URL.',
             ],
           ],
         ],
@@ -123,7 +130,7 @@ final class ReportTool extends BaseTool {
    */
   public function execute(array $arguments, ClientGateway $gateway): array {
     $offset = max(0, $arguments['offset'] ?? 0);
-    $limit = min(1000, $arguments['limit'] ?? 10);
+    $limit = max(0, min(1000, $arguments['limit'] ?? 10));
 
     $name = $arguments['name'] ?? '';
     $primary_country = $arguments['primary_country'] ?? '';
@@ -150,7 +157,7 @@ final class ReportTool extends BaseTool {
     $content_format = $this->sanitizeInput($content_format);
     $language = $this->sanitizeInput($language);
     $publication_date = $this->sanitizeInput($publication_date);
-    $search = $this->sanitizeInput($search);
+    $search = trim($search);
 
     $payload = $this->buildApiPayload((int) $limit, (int) $offset);
     $payload['query']['value'] = $search;
@@ -183,6 +190,14 @@ final class ReportTool extends BaseTool {
 
     // Fetch and process reports from the API.
     $data = $this->apiClient->request('reports', $payload, request_id: 'mcp.report');
+    if ($data === NULL) {
+      return [
+        'success' => FALSE,
+        'message' => 'Unable to retrieve reports from the ReliefWeb API. Please try again later.',
+        'data' => [],
+      ];
+    }
+
     $reports = RiverServiceBase::getRiverData('report', $data);
     $output = [];
 

@@ -5,3 +5,5 @@ package: reliefweb
 core_version_requirement: ^11
 dependencies:
   - mcp_server:mcp_server
+  - drupal:reliefweb_api
+  - drupal:reliefweb_rivers

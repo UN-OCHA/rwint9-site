@@ -28,10 +28,13 @@ use Mcp\Server\ClientGateway;
       ],
       'offset' => [
         'type' => 'integer',
+        'minimum' => 0,
         'description' => 'The number of items to skip before starting to collect the result set.',
       ],
       'limit' => [
         'type' => 'integer',
+        'minimum' => 0,
+        'maximum' => 1000,
         'description' => 'The maximum number of items to return.',
       ],
     ],
@@ -92,7 +95,7 @@ final class CountryTool extends BaseTool {
    */
   public function execute(array $arguments, ClientGateway $gateway): array {
     $offset = max(0, $arguments['offset'] ?? 0);
-    $limit = min(1000, $arguments['limit'] ?? 10);
+    $limit = max(0, min(1000, $arguments['limit'] ?? 10));
 
     $name = $arguments['name'] ?? '';
     $iso3 = $arguments['iso3'] ?? '';
