@@ -59,7 +59,7 @@ final class GenerateEmbeddingsCommand extends Command {
       ->addOption('min-id', NULL, InputOption::VALUE_REQUIRED, 'Minimum entity ID (inclusive).')
       ->addOption('max-id', NULL, InputOption::VALUE_REQUIRED, 'Maximum entity ID (inclusive).')
       ->addOption('skip-existing', NULL, InputOption::VALUE_REQUIRED, 'id|hash|no.', 'id')
-      ->addOption('endpoint', NULL, InputOption::VALUE_REQUIRED, 'Embed endpoint URL. Default: config.')
+      ->addOption('endpoint', NULL, InputOption::VALUE_REQUIRED, 'Absolute http(s) URL override for the embed helper. Default: ocha_ai_helper text/deduplicate/embed.')
       ->addOption('timeout', NULL, InputOption::VALUE_REQUIRED, 'HTTP timeout seconds. Default: config.')
       ->addOption('dry-run', NULL, InputOption::VALUE_NONE, 'Prepare only; no HTTP or writes.')
       ->addUsage('reliefweb_content_analyzer:generate-embeddings --limit=100')
@@ -95,7 +95,7 @@ final class GenerateEmbeddingsCommand extends Command {
     $endpoint_option = $input->getOption('endpoint');
     $endpoint = is_string($endpoint_option) && trim($endpoint_option) !== ''
       ? trim($endpoint_option)
-      : $settings->embedEndpoint;
+      : '';
 
     $timeout_option = $input->getOption('timeout');
     $timeout = is_string($timeout_option) && $timeout_option !== ''
@@ -145,7 +145,7 @@ final class GenerateEmbeddingsCommand extends Command {
 
     $io->writeln(sprintf(
       'endpoint=%s · fields=%s · skip=%s · sort=%s · batch=%d · dry-run=%s',
-      $options->endpoint,
+      $options->endpoint !== '' ? $options->endpoint : '(default text/deduplicate/embed)',
       implode(',', $options->fields),
       $options->skipExisting,
       $options->sort,

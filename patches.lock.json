@@ -1,5 +1,5 @@
 {
-    "_hash": "7cf6331462aca688edd79907f678aecb1dc6c326daa50d1edc5bd6dfba3a0d53",
+    "_hash": "71def84b4e9c67090db82c12782aacc94130df431fe32d11e209b658897f95b0",
     "patches": {
         "drupal/amazon_ses": [
             {
@@ -111,18 +111,6 @@
                 }
             }
         ],
-        "drupal/openid_connect": [
-            {
-                "package": "drupal/openid_connect",
-                "description": "Handle case if user is in blocked state after SSO Authorization",
-                "url": "PATCHES/openid_connect-3390668-6.patch",
-                "sha256": "3dfdaf6593f62c629db9d4a8701ebb7bf8a6ae9f479c4d5d89e1799d37a5a422",
-                "depth": 1,
-                "extra": {
-                    "provenance": "patches-file:composer.patches.json"
-                }
-            }
-        ],
         "drupal/openid_connect_windows_aad": [
             {
                 "package": "drupal/openid_connect_windows_aad",
@@ -187,18 +175,6 @@
                 "description": "https://www.drupal.org/project/social_auth_linkedin/issues/3399739",
                 "url": "PATCHES/social_auth_linkedin-3399739-mr4.patch",
                 "sha256": "80e48fc12fbb25fe7414c63bbb18d3517d594deaf0529e3a0f080c45f9e42051",
-                "depth": 1,
-                "extra": {
-                    "provenance": "patches-file:composer.patches.json"
-                }
-            }
-        ],
-        "drupal/username_enumeration_prevention": [
-            {
-                "package": "drupal/username_enumeration_prevention",
-                "description": "Avoid leaking the path via Drupal.settings json",
-                "url": "PATCHES/username_enumeration_prevention-user-login-block-form-3312288.patch",
-                "sha256": "d69c3af6d81a028ee001324682c5ddce14124632b4a83e240cd2f838905ede87",
                 "depth": 1,
                 "extra": {
                     "provenance": "patches-file:composer.patches.json"

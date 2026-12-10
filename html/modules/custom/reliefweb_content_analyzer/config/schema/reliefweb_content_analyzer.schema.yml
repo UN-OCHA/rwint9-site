@@ -367,9 +367,6 @@ reliefweb_content_analyzer.settings:
       type: mapping
       label: 'Content embeddings'
       mapping:
-        embed_endpoint:
-          type: string
-          label: 'AI helper endpoint for generating embeddings'
         dimensions:
           type: integer
           label: 'Embedding vector dimensions'

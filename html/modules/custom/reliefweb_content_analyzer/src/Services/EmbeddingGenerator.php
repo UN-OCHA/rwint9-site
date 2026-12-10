@@ -13,8 +13,9 @@ use Drupal\reliefweb_content_analyzer\ContentEmbeddings\Dto\EmbeddingGenerateOpt
 use Drupal\reliefweb_content_analyzer\ContentEmbeddings\Dto\EmbeddingGenerateResult;
 use Drupal\reliefweb_content_analyzer\ContentEmbeddings\Dto\EmbeddingSourceSettings;
 use Drupal\reliefweb_content_analyzer\ContentEmbeddings\Dto\EmbeddingTextResult;
-use GuzzleHttp\ClientInterface;
-use GuzzleHttp\RequestOptions;
+use Drupal\reliefweb_ocha_ai_helper\Dto\TextDeduplicateEmbedRequest;
+use Drupal\reliefweb_ocha_ai_helper\Exception\OchaAiHelperRequestException;
+use Drupal\reliefweb_ocha_ai_helper\Service\OchaAiHelperClient;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 
@@ -34,25 +35,26 @@ final class EmbeddingGenerator {
    *   Entity field manager.
    * @param \Drupal\Core\Config\ConfigFactoryInterface $configFactory
    *   Config factory.
-   * @param \GuzzleHttp\ClientInterface $httpClient
-   *   HTTP client for the embed endpoint.
    * @param \Drupal\reliefweb_content_analyzer\Services\EmbeddingsStorageInterface $storage
    *   Embeddings storage.
    * @param \Drupal\reliefweb_content_analyzer\Services\EmbeddingTextBuilder $textBuilder
    *   Text builder.
    * @param \Psr\Log\LoggerInterface $logger
    *   Logger channel.
+   * @param \Drupal\reliefweb_ocha_ai_helper\Service\OchaAiHelperClient|null $ochaAiHelper
+   *   Shared ocha_ai_helper HTTP client (NULL when the helper module is not
+   *   enabled yet).
    */
   public function __construct(
     private readonly Connection $database,
     private readonly EntityTypeManagerInterface $entityTypeManager,
     private readonly EntityFieldManagerInterface $entityFieldManager,
     private readonly ConfigFactoryInterface $configFactory,
-    private readonly ClientInterface $httpClient,
     private readonly EmbeddingsStorageInterface $storage,
     private readonly EmbeddingTextBuilder $textBuilder,
     #[Autowire(service: 'logger.channel.reliefweb_content_analyzer')]
     private readonly LoggerInterface $logger,
+    private readonly ?OchaAiHelperClient $ochaAiHelper = NULL,
   ) {}
 
   /**
@@ -361,12 +363,12 @@ final class EmbeddingGenerator {
   }
 
   /**
-   * Embed texts via the configured content-embeddings endpoint.
+   * Embed texts via ocha_ai_helper text/deduplicate/embed.
    *
    * @param string[] $texts
    *   Non-empty texts to embed (order preserved).
    * @param string|null $endpoint
-   *   Override endpoint, or NULL to use settings.
+   *   Absolute URL override, or NULL/empty to use the named helper route.
    * @param float|null $timeout
    *   Override timeout, or NULL to use settings.
    *
@@ -376,9 +378,8 @@ final class EmbeddingGenerator {
    * @throws \InvalidArgumentException
    *   When texts is empty.
    * @throws \RuntimeException
-   *   When the endpoint is empty, the response is invalid, or a vector is bad.
-   * @throws \GuzzleHttp\Exception\GuzzleException
-   *   When the HTTP request fails.
+   *   When the helper is not configured, the response is invalid, or a vector
+   *   is bad.
    */
   public function embedTexts(array $texts, ?string $endpoint = NULL, ?float $timeout = NULL): array {
     if ($texts === []) {
@@ -386,71 +387,61 @@ final class EmbeddingGenerator {
     }
 
     $settings = $this->settings();
-    $endpoint = trim((string) ($endpoint ?? $settings->embedEndpoint));
+    $endpoint = trim((string) ($endpoint ?? ''));
     $timeout = $timeout ?? $settings->defaultTimeout;
-    $raw = $this->requestEmbeddings($endpoint, $texts, $timeout);
-    if (count($raw) !== count($texts)) {
+    $embeddings = $this->requestEmbeddings($endpoint, $texts, $timeout);
+    if (count($embeddings) !== count($texts)) {
       throw new \RuntimeException(sprintf(
         'Embed response count (%d) does not match texts (%d).',
-        count($raw),
+        count($embeddings),
         count($texts),
       ));
     }
 
-    $vectors = [];
-    foreach ($raw as $item) {
-      if (!is_array($item) || $item === []) {
-        throw new \RuntimeException('Embed response contains a non-array embedding.');
-      }
-      $vector = [];
-      foreach ($item as $value) {
-        if (!is_int($value) && !is_float($value)) {
-          throw new \RuntimeException('Embed response contains a non-numeric embedding value.');
-        }
-        $vector[] = (float) $value;
-      }
-      $vectors[] = $vector;
-    }
-    return $vectors;
+    return $embeddings;
   }
 
   /**
-   * POST texts to the embed endpoint.
+   * POST texts to the embed helper (named route or absolute URL override).
    *
    * @param string $endpoint
-   *   URL.
+   *   Absolute URL override, or empty to use embedTextDeduplicate.
    * @param string[] $texts
    *   Texts.
    * @param float $timeout
    *   Timeout seconds.
    *
-   * @return list<mixed>
-   *   Embeddings array from the response.
+   * @return list<list<float>>
+   *   Embeddings from the typed response.
    *
    * @throws \RuntimeException
-   *   When the endpoint is empty or the response is invalid.
-   * @throws \GuzzleHttp\Exception\GuzzleException
-   *   When the HTTP request fails.
+   *   When the request fails or the response is invalid.
    */
   private function requestEmbeddings(string $endpoint, array $texts, float $timeout): array {
-    if ($endpoint === '') {
-      throw new \RuntimeException('Embed endpoint is empty.');
+    if ($this->ochaAiHelper === NULL) {
+      throw new \RuntimeException('reliefweb_ocha_ai_helper is not available.');
     }
 
-    $response = $this->httpClient->request('POST', $endpoint, [
-      RequestOptions::JSON => [
-        // Required by helper Request schema; unused by /embed.
-        'language' => 'en',
-        'texts' => array_values($texts),
-      ],
-      RequestOptions::TIMEOUT => $timeout,
-      RequestOptions::HTTP_ERRORS => TRUE,
-    ]);
-    $payload = json_decode((string) $response->getBody(), TRUE);
-    if (!is_array($payload) || !isset($payload['embeddings']) || !is_array($payload['embeddings'])) {
-      throw new \RuntimeException('Invalid embed response shape.');
+    $request = new TextDeduplicateEmbedRequest(array_values($texts));
+
+    try {
+      if ($endpoint === '') {
+        $response = $this->ochaAiHelper->embedTextDeduplicate($request, $timeout);
+      }
+      elseif (str_starts_with($endpoint, 'http://') || str_starts_with($endpoint, 'https://')) {
+        $response = $this->ochaAiHelper->embedTextDeduplicateToUrl($endpoint, $request, $timeout);
+      }
+      else {
+        throw new \RuntimeException(
+          'Embed --endpoint must be an absolute http(s) URL, or omitted for the default helper route.',
+        );
+      }
     }
-    return $payload['embeddings'];
+    catch (OchaAiHelperRequestException $exception) {
+      throw new \RuntimeException('Embed request failed: ' . $exception->getMessage(), 0, $exception);
+    }
+
+    return $response->embeddings;
   }
 
 }

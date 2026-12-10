@@ -1,13 +1,52 @@
 services:
+  reliefweb_ai.report_attachment_text_store:
+    class: Drupal\reliefweb_ai\Service\ReportAttachmentTextStore
+
+  Drupal\reliefweb_ai\Service\ReportAttachmentTextStore:
+    alias: reliefweb_ai.report_attachment_text_store
+
   reliefweb_ai.report_language_detector:
     class: Drupal\reliefweb_ai\Service\ReportLanguageDetector
     arguments:
       - '@config.factory'
       - '@module_handler'
       - '@database'
+      - '@reliefweb_ai.report_attachment_text_store'
+      - null
+      - '@logger.channel.reliefweb_ai'
 
   Drupal\reliefweb_ai\Service\ReportLanguageDetector:
     alias: reliefweb_ai.report_language_detector
+
+  logger.channel.reliefweb_ai:
+    parent: logger.channel_base
+    arguments: ['reliefweb_ai']
+
+  reliefweb_ai.report_source_format_history:
+    class: Drupal\reliefweb_ai\Service\ReportSourceFormatHistory
+    arguments:
+      - '@database'
+      - '@config.factory'
+      - '@cache.data'
+
+  Drupal\reliefweb_ai\Service\ReportSourceFormatHistory:
+    alias: reliefweb_ai.report_source_format_history
+
+  reliefweb_ai.report_content_format_detector:
+    class: Drupal\reliefweb_ai\Service\ReportContentFormatDetector
+    arguments:
+      - '@reliefweb_ai.report_attachment_text_store'
+      - '@config.factory'
+      - '@database'
+      - '@cache.data'
+      - '@entity_type.manager'
+      - '@file_system'
+      - '@reliefweb_ai.report_source_format_history'
+      - '@logger.channel.reliefweb_ai'
+      - '@?reliefweb_ocha_ai_helper.client'
+
+  Drupal\reliefweb_ai\Service\ReportContentFormatDetector:
+    alias: reliefweb_ai.report_content_format_detector
 
   reliefweb_ai.content_entity_classifier_decorator:
     class: Drupal\reliefweb_ai\Service\ContentEntityClassifierDecorator
@@ -15,3 +54,11 @@ services:
     arguments:
       - '@reliefweb_ai.content_entity_classifier_decorator.inner'
       - '@reliefweb_ai.report_language_detector'
+      - '@reliefweb_ai.report_content_format_detector'
+      - '@reliefweb_ai.report_attachment_text_store'
+
+  Drupal\reliefweb_ai\Hook\ClassificationHooks:
+    arguments:
+      - '@reliefweb_ai.report_language_detector'
+      - '@reliefweb_ai.report_content_format_detector'
+      - '@reliefweb_ai.report_attachment_text_store'

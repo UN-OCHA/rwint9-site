@@ -60,7 +60,8 @@ final class EmbeddingGenerateOptions {
    * @param string $skipExisting
    *   Id|hash|no.
    * @param string $endpoint
-   *   Embed URL.
+   *   Absolute URL override for the embed helper, or empty to use the default
+   *   named route (embedTextDeduplicate).
    * @param float $timeout
    *   HTTP timeout.
    * @param int $dimensions

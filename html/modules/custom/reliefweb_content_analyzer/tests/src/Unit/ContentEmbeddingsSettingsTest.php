@@ -21,7 +21,6 @@ class ContentEmbeddingsSettingsTest extends UnitTestCase {
    */
   public function testDefaults(): void {
     $settings = ContentEmbeddingsSettings::fromConfigArray(NULL);
-    $this->assertSame('http://ocha-ai-helper/text/deduplicate/embed', $settings->embedEndpoint);
     $this->assertSame(EmbeddingsStorageInterface::DEFAULT_DIMENSIONS, $settings->dimensions);
     $source = $settings->getSource('node', 'report');
     $this->assertNotNull($source);
@@ -30,17 +29,19 @@ class ContentEmbeddingsSettingsTest extends UnitTestCase {
     $this->assertSame(200, $source->minTextLength);
 
     $config = $settings->toConfigArray();
+    $this->assertArrayNotHasKey('embed_path', $config);
     $this->assertArrayHasKey('node', $config['sources']);
     $this->assertArrayHasKey('report', $config['sources']['node']);
     $this->assertArrayNotHasKey('node.report', $config['sources']);
   }
 
   /**
-   * Nested config merges with defaults.
+   * Nested config merges with defaults; legacy embed_path is ignored.
    */
   public function testPartialNestedConfig(): void {
     $settings = ContentEmbeddingsSettings::fromConfigArray([
-      'embed_endpoint' => 'http://example.test/embed',
+      'embed_path' => '/custom/embed',
+      'dimensions' => 128,
       'sources' => [
         'node' => [
           'report' => [
@@ -51,11 +52,12 @@ class ContentEmbeddingsSettingsTest extends UnitTestCase {
         ],
       ],
     ]);
-    $this->assertSame('http://example.test/embed', $settings->embedEndpoint);
+    $this->assertSame(128, $settings->dimensions);
     $source = $settings->getSource('node', 'report');
     $this->assertFalse($source->enabled);
     $this->assertSame(['title', 'body'], $source->fields);
     $this->assertSame(100, $source->minTextLength);
+    $this->assertArrayNotHasKey('embed_path', $settings->toConfigArray());
   }
 
   /**
