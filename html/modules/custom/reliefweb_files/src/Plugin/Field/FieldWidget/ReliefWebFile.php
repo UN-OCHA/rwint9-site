@@ -1692,10 +1692,19 @@ class ReliefWebFile extends WidgetBase {
     $file_size = $item->getFileSize();
     $file_extension = $item->getFileExtension();
 
-    return $this->t('@file_name (@file_extension | @file_size)', [
+    // Migrated content may not have a page count yet (NULL), in which case we
+    // don't display it.
+    $page_count = $item->hasPageCount() ? $item->getPageCount() : 0;
+
+    $information = array_filter([
+      mb_strtoupper($file_extension),
+      ByteSizeMarkup::create($file_size),
+      $page_count > 0 ? $this->formatPlural($page_count, '1 page', '@count pages') : '',
+    ]);
+
+    return $this->t('@file_name (@information)', [
       '@file_name' => $file_name,
-      '@file_extension' => mb_strtoupper($file_extension),
-      '@file_size' => ByteSizeMarkup::create($file_size),
+      '@information' => implode(' | ', $information),
     ]);
   }
 
