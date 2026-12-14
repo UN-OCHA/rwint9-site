@@ -1176,7 +1176,7 @@ final class ReportSeriesMatchForm extends FormBase {
     if ($result === 'downloaded') {
       $this->messenger()->addStatus($this->t('Downloaded missing report attachment for series match testing.'));
     }
-    elseif ($result === 'failed') {
+    elseif (in_array($result, ['failed', 'rate_limited', 'not_found'], TRUE)) {
       $this->messenger()->addWarning($this->t('Could not download the missing report attachment. AI title generation may be skipped.'));
     }
   }
