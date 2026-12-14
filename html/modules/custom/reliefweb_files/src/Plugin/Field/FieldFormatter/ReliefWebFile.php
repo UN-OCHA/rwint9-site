@@ -39,6 +39,10 @@ class ReliefWebFile extends FormatterBase {
           ]);
         }
 
+        // Migrated content may not have a page count yet (NULL), in which
+        // case we don't display it.
+        $page_count = $item->hasPageCount() ? $item->getPageCount() : 0;
+
         $list[] = [
           'item' => $item,
           'url' => $url->toString(),
@@ -48,6 +52,7 @@ class ReliefWebFile extends FormatterBase {
           'description' => '(' . implode(' | ', array_filter([
             mb_strtoupper($item->getFileExtension()),
             ByteSizeMarkup::create($item->getFileSize()),
+            $page_count > 0 ? $this->formatPlural($page_count, '1 page', '@count pages') : '',
             implode(' - ', array_filter([
               $item->getFileDescription(),
               $version,
