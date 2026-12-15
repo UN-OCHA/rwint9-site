@@ -262,6 +262,11 @@ class ReliefWebApiClient implements ReliefWebApiClientInterface {
             continue;
           }
         }
+
+        // If appname is set in payload, update parameters accordingly.
+        if (is_array($query['payload'] ?? []) && isset($query['payload']['appname'])) {
+          $parameters['appname'] = $query['payload']['appname'];
+        }
       }
 
       // Add request-id after GET payload merge so callers' payloads cannot
