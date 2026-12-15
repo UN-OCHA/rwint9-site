@@ -116,10 +116,15 @@ final class ToolScopeMiddleware implements MiddlewareInterface {
    *   The JSON-RPC error message.
    */
   private function deny(array $messages, bool $is_batch, int $status, int $code, string $message): ResponseInterface {
+    $messages = array_values(array_filter($messages, static fn (array $request_message): bool => array_key_exists('id', $request_message)));
+    if ($messages === []) {
+      return $this->responseFactory->createResponse($status);
+    }
+
     $errors = array_map(static fn (array $request_message): array => [
       'jsonrpc' => '2.0',
       'error' => ['code' => $code, 'message' => $message],
-      'id' => $request_message['id'] ?? NULL,
+      'id' => $request_message['id'],
     ], $messages);
     $body = json_encode($is_batch ? $errors : $errors[0], JSON_THROW_ON_ERROR);
 
