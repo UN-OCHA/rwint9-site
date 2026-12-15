@@ -53,7 +53,8 @@ interface MissingFileDownloaderInterface {
    *   HTTP timeout in seconds.
    *
    * @return string
-   *   Result: 'downloaded', 'failed', or 'skipped'.
+   *   Result: 'downloaded', 'failed', 'skipped', 'not_found' (HTTP 404), or
+   *   'rate_limited' (HTTP 429).
    */
   public function downloadFile(
     array $file_data,
@@ -76,7 +77,8 @@ interface MissingFileDownloaderInterface {
    *   HTTP timeout in seconds.
    *
    * @return string
-   *   Result: 'downloaded', 'failed', or 'skipped'.
+   *   Result: 'downloaded', 'failed', 'skipped', 'not_found' (HTTP 404), or
+   *   'rate_limited' (HTTP 429).
    */
   public function ensureFirstReportAttachmentOnDisk(
     NodeInterface $node,
