@@ -40,9 +40,6 @@
             "https://humanitarian.atlassian.net/browse/OPS-8026": "PATCHES/drush--timeout-override.patch",
             "PHP 8.3 compatibility": "PATCHES/drush--6242-php83-compatibility.patch"
         },
-        "spipu/html2pdf": {
-            "Remove promo link": "PATCHES/remove-tcpdf-footer.patch"
-        },
         "unocha/common_design": {
             "https://humanitarian.atlassian.net/browse/CD-519": "PATCHES/common_design--default-logo-remove.patch"
         }

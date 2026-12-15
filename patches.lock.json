@@ -1,5 +1,5 @@
 {
-    "_hash": "71def84b4e9c67090db82c12782aacc94130df431fe32d11e209b658897f95b0",
+    "_hash": "cba32c9ca75d910064b6a9530f96e28923a4848d2d39375f307b45eb63088396",
     "patches": {
         "drupal/amazon_ses": [
             {
@@ -197,18 +197,6 @@
                 "description": "PHP 8.3 compatibility",
                 "url": "PATCHES/drush--6242-php83-compatibility.patch",
                 "sha256": "345690ab2c2d7f926cc17ce6fb3b556bd41f27a1a1128666a56695217b8d69a1",
-                "depth": 1,
-                "extra": {
-                    "provenance": "patches-file:composer.patches.json"
-                }
-            }
-        ],
-        "spipu/html2pdf": [
-            {
-                "package": "spipu/html2pdf",
-                "description": "Remove promo link",
-                "url": "PATCHES/remove-tcpdf-footer.patch",
-                "sha256": "bfc219d206876300abf77e4f979f73ccda77ef8c9b4adc5b00156f55d5e3dee2",
                 "depth": 1,
                 "extra": {
                     "provenance": "patches-file:composer.patches.json"
