@@ -7,3 +7,5 @@ dependencies:
   - mcp_server:mcp_server
   - reliefweb_api:reliefweb_api
   - reliefweb_utility:reliefweb_utility
+  - reliefweb_rivers:reliefweb_rivers
+  - drupal:taxonomy
