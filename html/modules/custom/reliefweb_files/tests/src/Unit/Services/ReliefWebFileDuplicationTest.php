@@ -15,9 +15,12 @@ use Drupal\Core\Session\AccountInterface;
 use Drupal\Core\State\StateInterface;
 use Drupal\file\Entity\File;
 use Drupal\reliefweb_api\Services\ReliefWebElasticsearchClient;
+use Drupal\reliefweb_files\Services\FileFingerprintIndexedStore;
 use Drupal\reliefweb_files\Services\ReliefWebFileDuplication;
 use Drupal\reliefweb_files\Services\ReliefWebFileDuplicationInterface;
 use Drupal\Tests\UnitTestCase;
+use GuzzleHttp\Exception\ConnectException;
+use GuzzleHttp\Psr7\Request;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Group;
 use Psr\Http\Message\ResponseInterface;
@@ -29,6 +32,15 @@ use Psr\Http\Message\StreamInterface;
 #[CoversClass(ReliefWebFileDuplication::class)]
 #[Group('reliefweb_files')]
 class ReliefWebFileDuplicationTest extends UnitTestCase {
+
+  /**
+   * {@inheritdoc}
+   */
+  protected function setUp(): void {
+    parent::setUp();
+    // The indexed-file store is static, so clear it between tests.
+    FileFingerprintIndexedStore::reset();
+  }
 
   /**
    * Creating the fingerprints index calls the Elasticsearch client.
@@ -253,6 +265,227 @@ class ReliefWebFileDuplicationTest extends UnitTestCase {
     $results = $duplication->findSimilarDocumentsForFile($file, 'report');
     $this->assertCount(1, $results);
     $this->assertSame(123, $results[0]['id']);
+  }
+
+  /**
+   * Indexing a fingerprint does not throw when the backend is unreachable.
+   */
+  public function testIndexFileFingerprintHandlesConnectException(): void {
+    $file = $this->createMock(File::class);
+    $file->method('id')->willReturn(7);
+
+    $elasticsearch = $this->createMock(ReliefWebElasticsearchClient::class);
+    $elasticsearch->method('getBaseIndexName')->willReturn('reliefweb');
+    $elasticsearch->expects($this->once())
+      ->method('request')
+      ->willThrowException($this->createConnectException());
+
+    $duplication = $this->createPartialDuplicationService($elasticsearch, ['generateFileFingerprintDocument']);
+    $duplication->method('generateFileFingerprintDocument')
+      ->willReturn(['id' => 7, 'uuid' => 'abc', 'minhash' => '', 'hash' => 'xyz']);
+
+    $this->assertFalse($duplication->indexFileFingerprint($file));
+  }
+
+  /**
+   * Indexing the same file twice in one request only indexes it once.
+   */
+  public function testIndexFileFingerprintSkipsFileAlreadyIndexedInRequest(): void {
+    $file = $this->createMock(File::class);
+    $file->method('id')->willReturn(7);
+
+    $response = $this->createMock(ResponseInterface::class);
+    $response->method('getStatusCode')->willReturn(201);
+
+    $elasticsearch = $this->createMock(ReliefWebElasticsearchClient::class);
+    $elasticsearch->method('getBaseIndexName')->willReturn('reliefweb');
+    $elasticsearch->expects($this->once())
+      ->method('request')
+      ->willReturn($response);
+
+    $duplication = $this->createPartialDuplicationService($elasticsearch, ['generateFileFingerprintDocument']);
+    $duplication->expects($this->once())
+      ->method('generateFileFingerprintDocument')
+      ->willReturn(['id' => 7, 'uuid' => 'abc', 'minhash' => '', 'hash' => 'xyz']);
+
+    $this->assertTrue($duplication->indexFileFingerprint($file));
+    $this->assertTrue($duplication->indexFileFingerprint($file));
+  }
+
+  /**
+   * A failed indexing is retried on the next save in the same request.
+   */
+  public function testIndexFileFingerprintRetriesAfterFailure(): void {
+    $file = $this->createMock(File::class);
+    $file->method('id')->willReturn(7);
+
+    $response = $this->createMock(ResponseInterface::class);
+    $response->method('getStatusCode')->willReturn(201);
+
+    $elasticsearch = $this->createMock(ReliefWebElasticsearchClient::class);
+    $elasticsearch->method('getBaseIndexName')->willReturn('reliefweb');
+    $elasticsearch->expects($this->exactly(2))
+      ->method('request')
+      ->willReturnOnConsecutiveCalls(
+        $this->throwException($this->createConnectException()),
+        $response,
+      );
+
+    $duplication = $this->createPartialDuplicationService($elasticsearch, ['generateFileFingerprintDocument']);
+    $duplication->method('generateFileFingerprintDocument')
+      ->willReturn(['id' => 7, 'uuid' => 'abc', 'minhash' => '', 'hash' => 'xyz']);
+
+    $this->assertFalse($duplication->indexFileFingerprint($file));
+    $this->assertTrue($duplication->indexFileFingerprint($file));
+  }
+
+  /**
+   * Indexing a fingerprint does not throw when document generation fails.
+   */
+  public function testIndexFileFingerprintHandlesDocumentGenerationFailure(): void {
+    $file = $this->createMock(File::class);
+    $file->method('id')->willReturn(7);
+
+    $elasticsearch = $this->createMock(ReliefWebElasticsearchClient::class);
+    $elasticsearch->expects($this->never())->method('request');
+
+    $duplication = $this->createPartialDuplicationService($elasticsearch, ['generateFileFingerprintDocument']);
+    $duplication->method('generateFileFingerprintDocument')
+      ->willThrowException(new \RuntimeException('Unreadable file'));
+
+    $this->assertFalse($duplication->indexFileFingerprint($file));
+  }
+
+  /**
+   * Deleting a fingerprint does not throw when the backend is unreachable.
+   */
+  public function testDeleteFileFingerprintHandlesConnectException(): void {
+    $file = $this->createMock(File::class);
+    $file->method('id')->willReturn(7);
+
+    $elasticsearch = $this->createMock(ReliefWebElasticsearchClient::class);
+    $elasticsearch->method('getBaseIndexName')->willReturn('reliefweb');
+    $elasticsearch->expects($this->once())
+      ->method('request')
+      ->willThrowException($this->createConnectException());
+
+    $duplication = $this->createDuplicationService($elasticsearch);
+    $this->assertFalse($duplication->deleteFileFingerprint($file));
+  }
+
+  /**
+   * Lookups degrade gracefully when the backend is unreachable.
+   */
+  public function testLookupsHandleConnectException(): void {
+    $elasticsearch = $this->createMock(ReliefWebElasticsearchClient::class);
+    $elasticsearch->method('getBaseIndexName')->willReturn('reliefweb');
+    $elasticsearch->method('request')
+      ->willThrowException($this->createConnectException());
+
+    $duplication = $this->createDuplicationService($elasticsearch);
+    $this->assertSame([], $duplication->findFilesByHash('abc123'));
+    $this->assertSame([], $duplication->findSimilarFileFingerprintsById(42, 10, '80%', []));
+    $this->assertFalse($duplication->hasFileFingerprint(42));
+    $this->assertFalse($duplication->createFileFingerprintsIndex(1, 0));
+    $this->assertFalse($duplication->deleteFileFingerprintsIndex());
+  }
+
+  /**
+   * Only MIME types with a text extraction command are fingerprinted.
+   */
+  public function testGetFingerprintMimetypesUsesExtractionCommands(): void {
+    $elasticsearch = $this->createMock(ReliefWebElasticsearchClient::class);
+    $duplication = $this->createDuplicationService(
+      $elasticsearch,
+      $this->createUtilitySettingsConfigFactory([
+        ['mimetype' => 'application/pdf', 'command' => '/usr/bin/mutool'],
+        ['mimetype' => 'application/msword', 'command' => '/usr/bin/pandoc'],
+        ['mimetype' => 'application/pdf', 'command' => '/usr/bin/mutool'],
+      ]),
+    );
+
+    $this->assertSame(
+      ['application/pdf', 'application/msword'],
+      $duplication->getFingerprintMimetypes(),
+    );
+  }
+
+  /**
+   * Files without a text extraction command, such as previews, are not indexed.
+   */
+  public function testGenerateFileFingerprintDocumentSkipsPreviewImages(): void {
+    $file = $this->createMock(File::class);
+    $file->method('id')->willReturn(7);
+    $file->method('isPermanent')->willReturn(TRUE);
+    $file->method('getMimeType')->willReturn('image/png');
+
+    $elasticsearch = $this->createMock(ReliefWebElasticsearchClient::class);
+    $elasticsearch->expects($this->never())->method('request');
+
+    $duplication = $this->createDuplicationService(
+      $elasticsearch,
+      $this->createUtilitySettingsConfigFactory([
+        ['mimetype' => 'application/pdf', 'command' => '/usr/bin/mutool'],
+      ]),
+    );
+
+    $this->assertNull($duplication->generateFileFingerprintDocument($file));
+  }
+
+  /**
+   * Config factory for text extraction settings (reliefweb_utility.settings).
+   *
+   * @param array $commands
+   *   Text extraction command configuration.
+   */
+  protected function createUtilitySettingsConfigFactory(array $commands): ConfigFactoryInterface {
+    $config = $this->createMock(ImmutableConfig::class);
+    $config->method('get')->willReturnMap([
+      ['text_extraction.commands', $commands],
+    ]);
+    $config_factory = $this->createMock(ConfigFactoryInterface::class);
+    $config_factory->method('get')->with('reliefweb_utility.settings')->willReturn($config);
+    return $config_factory;
+  }
+
+  /**
+   * Create a connection exception like the one thrown on DNS failures.
+   */
+  protected function createConnectException(): ConnectException {
+    return new ConnectException(
+      'cURL error 6: Could not resolve host: opensearch',
+      new Request('PUT', 'http://opensearch:9200/reliefweb_file_fingerprints/_doc/7'),
+    );
+  }
+
+  /**
+   * Create a partially mocked duplication service.
+   *
+   * @param \Drupal\reliefweb_api\Services\ReliefWebElasticsearchClient $elasticsearch
+   *   Elasticsearch client mock.
+   * @param array $methods
+   *   Methods to mock.
+   *
+   * @return \PHPUnit\Framework\MockObject\MockObject&\Drupal\Tests\reliefweb_files\Unit\Services\TestableReliefWebFileDuplication
+   *   Service under test.
+   */
+  protected function createPartialDuplicationService(
+    ReliefWebElasticsearchClient $elasticsearch,
+    array $methods,
+  ) {
+    return $this->getMockBuilder(TestableReliefWebFileDuplication::class)
+      ->setConstructorArgs([
+        $this->createMock(StateInterface::class),
+        $this->createApiSettingsConfigFactory(),
+        $elasticsearch,
+        $this->createLoggerFactory(),
+        $this->createMock(Connection::class),
+        $this->createMock(EntityTypeManagerInterface::class),
+        $this->createMock(FileSystemInterface::class),
+        $this->createMock(AccountInterface::class),
+      ])
+      ->onlyMethods($methods)
+      ->getMock();
   }
 
   /**

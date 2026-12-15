@@ -173,9 +173,12 @@ class MissingFileDownloader implements MissingFileDownloaderInterface {
 
       $response = $http_client->get($source_file_url, [
         'sink' => $expected_path,
+        // Handle 404/429 as status codes instead of exceptions.
+        'http_errors' => FALSE,
       ]);
 
-      if ($response->getStatusCode() === 200) {
+      $status = $response->getStatusCode();
+      if ($status === 200) {
         if (file_exists($expected_path) && filesize($expected_path) > 0) {
           $this->logger->info('Downloaded: @filename (@bytes bytes)', [
             '@filename' => $filename,
@@ -189,31 +192,48 @@ class MissingFileDownloader implements MissingFileDownloaderInterface {
         return 'failed';
       }
 
-      if ($response->getStatusCode() === 404) {
-        if (file_exists($expected_path)) {
-          @unlink($expected_path);
-        }
+      if (file_exists($expected_path)) {
+        @unlink($expected_path);
+      }
+
+      if ($status === 404) {
         $this->logger->notice('File not found on server (404): @filename - skipping', [
           '@filename' => $filename,
         ]);
-        return 'skipped';
+        return 'not_found';
+      }
+
+      if ($status === 429) {
+        $this->logger->warning('Rate limited (429) downloading @filename — retry later', [
+          '@filename' => $filename,
+        ]);
+        return 'rate_limited';
       }
 
       $this->logger->error('Failed to download @filename: HTTP @status', [
         '@filename' => $filename,
-        '@status' => $response->getStatusCode(),
+        '@status' => $status,
       ]);
       return 'failed';
     }
     catch (RequestException $exception) {
-      if ($exception->hasResponse() && $exception->getResponse()->getStatusCode() === 404) {
-        if (file_exists($expected_path)) {
-          @unlink($expected_path);
-        }
+      if (file_exists($expected_path)) {
+        @unlink($expected_path);
+      }
+      $status = $exception->hasResponse()
+        ? $exception->getResponse()->getStatusCode()
+        : 0;
+      if ($status === 404) {
         $this->logger->notice('File not found on server (404): @filename - skipping', [
           '@filename' => $filename,
         ]);
-        return 'skipped';
+        return 'not_found';
+      }
+      if ($status === 429) {
+        $this->logger->warning('Rate limited (429) downloading @filename — retry later', [
+          '@filename' => $filename,
+        ]);
+        return 'rate_limited';
       }
       $this->logger->error('Failed to download @filename: @message', [
         '@filename' => $filename,

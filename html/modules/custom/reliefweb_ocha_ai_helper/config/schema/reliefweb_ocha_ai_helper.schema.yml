@@ -1,0 +1,10 @@
+reliefweb_ocha_ai_helper.settings:
+  type: config_object
+  label: 'ReliefWeb ocha_ai_helper client settings'
+  mapping:
+    base_url:
+      type: string
+      label: 'Base URL (scheme + host, no trailing slash required).'
+    timeout:
+      type: integer
+      label: 'Default HTTP timeout in seconds.'

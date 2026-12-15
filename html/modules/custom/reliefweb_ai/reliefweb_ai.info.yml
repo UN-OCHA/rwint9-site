@@ -7,4 +7,5 @@ dependencies:
   - drupal:ocha_ai
   - ocha_content_classification:ocha_content_classification
   - reliefweb_files:reliefweb_files
+  - reliefweb_ocha_ai_helper:reliefweb_ocha_ai_helper
   - reliefweb_utility:reliefweb_utility

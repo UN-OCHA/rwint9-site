@@ -406,3 +406,23 @@ Administrators and webmasters have full access including the ability to edit all
 ## Inactive sources
 
 This module provides a [drush command](src/Commands/ReliefWebModerationCommands.php) that can be run to update the status of sources for which that has been no recently posted content.
+
+```
+drush reliefweb_moderation:update-inactive-sources
+```
+
+The command accepts the following options to tune the periods used to determine the status of a source. Each period takes a positive integer followed by a unit: `d` (days), `w` (weeks), `m` (months) or `y` (years), e.g. `2m`.
+
+| Option | Description | Default |
+|---|---|---|
+| `--active-period` | Jobs and trainings open during this period count the source as active. | `2m` |
+| `--active-report-period` | Reports created during this period count the source as active. | `3y` |
+| `--inactive-period` | Jobs and trainings open during this period count the source as inactive. | `1y` |
+| `--min-source-age` | Skip sources created less than this period ago. | `2w` |
+| `--dry-run` | If set, sources will not be updated. | |
+
+Example:
+
+```
+drush reliefweb_moderation:update-inactive-sources --active-period=3m --inactive-period=2y
+```

@@ -167,7 +167,6 @@ report_duplicate_matching:
     - refused
     - duplicate
 content_embeddings:
-  embed_endpoint: 'http://ocha-ai-helper/text/deduplicate/embed'
   dimensions: 256
   default_timeout: 60
   sources:

@@ -1,0 +1,9 @@
+services:
+  reliefweb_ocha_ai_helper.client:
+    class: Drupal\reliefweb_ocha_ai_helper\Service\OchaAiHelperClient
+    arguments:
+      - '@config.factory'
+      - '@http_client'
+
+  Drupal\reliefweb_ocha_ai_helper\Service\OchaAiHelperClient:
+    alias: reliefweb_ocha_ai_helper.client

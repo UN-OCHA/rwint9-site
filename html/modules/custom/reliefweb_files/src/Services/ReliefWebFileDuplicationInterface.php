@@ -188,6 +188,17 @@ interface ReliefWebFileDuplicationInterface {
   public function deleteFileFingerprintsIndex(): bool;
 
   /**
+   * Get the MIME types that are fingerprinted.
+   *
+   * Only files whose MIME type has a configured text extraction command are
+   * fingerprinted. Other files, such as preview images, are not indexed.
+   *
+   * @return string[]
+   *   MIME types with a configured text extraction command.
+   */
+  public function getFingerprintMimetypes(): array;
+
+  /**
    * Index a file fingerprint from a file entity.
    *
    * @param \Drupal\file\Entity\File $file

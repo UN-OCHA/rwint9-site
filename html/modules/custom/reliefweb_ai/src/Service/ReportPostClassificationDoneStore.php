@@ -7,12 +7,13 @@ namespace Drupal\reliefweb_ai\Service;
 use Drupal\Core\Entity\EntityInterface;
 
 /**
- * Per-request store for report language detection completion.
+ * Per-request store for report post-classification heuristic completion.
  *
- * Prevents running language detection more than once for the same entity
- * object during a request (e.g. re-entrant post-classify hooks).
+ * Prevents running post-classification heuristics (content format, language,
+ * and future steps) more than once for the same entity object during a request
+ * (e.g. re-entrant post-classify hooks).
  */
-final class ReportLanguageDetectionDoneStore {
+final class ReportPostClassificationDoneStore {
 
   /**
    * Per-entity done flags for the current request.
@@ -22,7 +23,7 @@ final class ReportLanguageDetectionDoneStore {
   private static ?\WeakMap $done = NULL;
 
   /**
-   * Marks that language detection has been handled for this entity.
+   * Marks that post-classification heuristics were handled for this entity.
    *
    * @param \Drupal\Core\Entity\EntityInterface $entity
    *   The entity being classified.
@@ -32,13 +33,13 @@ final class ReportLanguageDetectionDoneStore {
   }
 
   /**
-   * Checks whether language detection was already handled for this entity.
+   * Checks whether post-classification heuristics were already handled.
    *
    * @param \Drupal\Core\Entity\EntityInterface $entity
    *   The entity being classified.
    *
    * @return bool
-   *   TRUE if language detection should be skipped.
+   *   TRUE if post-classification heuristics should be skipped.
    */
   public static function isDone(EntityInterface $entity): bool {
     return self::done()->offsetExists($entity);
