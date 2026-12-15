@@ -98,11 +98,7 @@ abstract class BaseTool extends ToolPluginBase {
       'vid' => $vocabulary,
     ];
     $terms = $this->entityTypeManager->getStorage('taxonomy_term')->loadByProperties($values);
-    if (!empty($terms)) {
-      $term = reset($terms);
-    }
-
-    return $term;
+    return empty($terms) ? NULL : reset($terms);
   }
 
 }
