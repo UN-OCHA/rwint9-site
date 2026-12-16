@@ -19,6 +19,7 @@ content:
     weight: 50
     region: content
 hidden:
+  created: true
   display_name: true
   field_api_key: true
   field_email_confirmed: true
