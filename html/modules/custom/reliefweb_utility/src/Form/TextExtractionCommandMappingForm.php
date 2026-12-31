@@ -58,7 +58,6 @@ class TextExtractionCommandMappingForm extends ConfigFormBase {
    */
   public function buildForm(array $form, FormStateInterface $form_state) {
     $form['description'] = [
-      '#type' => 'markup',
       '#markup' => '<p>' . $this->t('Configure text extraction commands for different MIME types. These commands are stored in the site state and used by the FileHelper for text extraction.') . '</p>',
     ];
 
